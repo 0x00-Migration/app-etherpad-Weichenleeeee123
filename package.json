@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "acdev dev",
     "build": "./scripts/build-dopame.sh",
-    "check": "acdev check"
+    "check": "acdev check",
+    "postinstall": "./scripts/stage-runtime.sh"
   },
   "devDependencies": {
     "@acde/api": "https://pkgs.dopame.ai/acdev/0.1.3/acde-api-0.1.3.tar.gz"

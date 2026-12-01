@@ -33,8 +33,12 @@ jobs:
       - run: acdev --version
       - run: bun install --frozen-lockfile
       - run: bun test src/backend/startup-listener.test.ts
-      - run: bun run build
+      - run: acdev check --platform linux
+      - run: acdev build
+      - run: acdev check .acde --platform linux
       - run: ./scripts/probe-packaged.sh
+      - run: ./scripts/probe-private-runtime.sh
+      - run: ./scripts/probe-boot-failure.sh archive-corrupt
       - run: ./scripts/probe-boot-failure.sh frontend-dependency
       - run: ./scripts/probe-boot-failure.sh backend-output
       # Upload one tarball: copying the .acde tree through a generic artifact

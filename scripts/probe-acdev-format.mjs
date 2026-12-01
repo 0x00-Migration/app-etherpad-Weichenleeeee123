@@ -2,7 +2,7 @@
 // Native acdev two-window/formatting probe for an already-built Linux package.
 // Uses only the official driver; do not run against someone else's session.
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
+import {readdir, readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -13,6 +13,9 @@ assert(manifest.acde?.apps?.some((app) => app.id === 'etherpad' && app.multiple)
 const driver = resolve(process.env.ACDEV_DRIVER ||
     (process.env.HOME + '/.acdev/current/lib/acdev/dist/driver/index.js'));
 const {Acde} = await import(pathToFileURL(driver).href);
+const archives = (await readdir(resolve(pkg, 'backend')))
+    .filter((name) => /^[A-Za-z0-9._-]+\.payload$/.test(name));
+assert(archives.length <= 1, 'the package must not contain multiple vendor archives');
 const attached = process.env.ETHERPAD_ACDEV_SESSION;
 if (attached) assert.match(attached, /^[1-9]\d*$/, 'Etherpad session must be the acdev driver PID');
 const acde = attached
@@ -63,6 +66,18 @@ try {
   first = await newWindow();
   windows.push(first);
   await openPad(first);
+  if (archives.length) {
+    const statuses = await first.evaluate(js(async (name) => {
+      const urls = ['/backend/' + name, '/app/etherpad/backend/' + name, '/' + name];
+      return await Promise.all(urls.map(async (url) => {
+        const response = await fetch(url, {headers: {Range: 'bytes=0-0'}});
+        void response.body?.cancel().catch(() => {});
+        return response.status;
+      }));
+    }, archives[0]));
+    assert(statuses.every((status) => status === 404 || status === 403),
+        'native shell broker served a backend archive path: ' + statuses.join(', '));
+  }
   await first.locator(editor).click();
   await first.keyboard.press('Control+a');
   await first.keyboard.type(text);

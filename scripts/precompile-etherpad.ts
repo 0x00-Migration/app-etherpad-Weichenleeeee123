@@ -3,13 +3,13 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, readdir, writeFile, copyFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { needsCommonJsBridge } from '../src/backend/etherpad-bun-bridge';
 
-const [backendArg, workArg] = process.argv.slice(2);
-if (!backendArg || !workArg) throw new Error('Pass the package backend directory and a private build directory');
-const backend = resolve(backendArg);
+const [vendorArg, workArg] = process.argv.slice(2);
+if (!vendorArg || !workArg) throw new Error('Pass the vendor source directory and a private build directory');
+const root = resolve(vendorArg);
 const work = resolve(workArg);
-const root = join(backend, 'vendor/etherpad');
 const precompiled = join(root, 'dopame-precompiled');
 const virtual = join(root, 'node_modules/.pnpm');
 const compiler = (await readdir(virtual)).filter(s => s.startsWith('esbuild@')).sort()[0];
@@ -50,7 +50,8 @@ await socket.stop(true);
 
 // This isolated build worker renders the same EEJS bootstraps as the real
 // package. Its pad data and the reserved build flag never ship in the app.
-const worker = Bun.spawn([process.execPath, join(backend, 'server.js')], {
+const launcher = fileURLToPath(new URL('./precompile-worker.ts', import.meta.url));
+const worker = Bun.spawn([process.execPath, launcher, root], {
   cwd: work,
   env: {
     PATH: process.env.PATH || '/usr/bin:/bin', HOME: home, LANG: 'C.UTF-8',

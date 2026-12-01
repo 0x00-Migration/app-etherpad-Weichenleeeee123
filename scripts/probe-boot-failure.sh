@@ -7,8 +7,19 @@ scratch=$(mktemp -d "${TMPDIR:-/tmp}/etherpad-boot-failure.XXXXXX")
 cp -a "$package" "$scratch/package"
 vendor="$scratch/package/backend/vendor/etherpad"
 mode=${1:-frontend-source}
-if [[ ! -d "$vendor/dopame-precompiled" ]]; then mode=late-hook; fi
+payload=$(find "$scratch/package/backend" -maxdepth 1 -type f -name '*.payload' -print)
+if [[ -n "$payload" && "$mode" != archive-corrupt ]]; then
+  vendor="$scratch/vendor"
+  mkdir "$vendor"
+  tar -xzf "$payload" -C "$vendor"
+fi
+if [[ "$mode" != archive-corrupt && ! -d "$vendor/dopame-precompiled" ]]; then mode=late-hook; fi
 case "$mode" in
+  archive-corrupt)
+    test -n "$payload"
+    printf '\nInjected archive digest failure for control.\n' >> "$payload"
+    expected='The private Etherpad runtime archive did not match its SHA-256'
+    ;;
   frontend-source)
     printf '\n// Injected browser bootstrap source drift for control.\n' >> "$vendor/src/templates/indexBootstrap.js"
     expected='Stale or damaged precompiled Etherpad browser bundle: index'
@@ -53,6 +64,23 @@ PY
     ;;
   *) echo "Unknown failure control: $mode" >&2; exit 2 ;;
 esac
+if [[ -n "$payload" && "$mode" != archive-corrupt ]]; then
+  # Deliberately let the changed archive pass the outer integrity gate only
+  # inside this private fixture so the inner bundle-drift controls can run.
+  original=$(sha256sum "$payload" | cut -d' ' -f1)
+  tar --format=gnu --sort=name --hard-dereference --mtime='@0' --owner=0 --group=0 --numeric-owner \
+    -C "$vendor" -cf - . | gzip -n > "$payload"
+  mutated=$(sha256sum "$payload" | cut -d' ' -f1)
+  python3 - "$scratch/package/backend/server.js" "$original" "$mutated" <<'PYHASH'
+import sys
+from pathlib import Path
+server=Path(sys.argv[1])
+body=server.read_text()
+assert body.count(sys.argv[2]) == 1
+server.write_text(body.replace(sys.argv[2], sys.argv[3]))
+PYHASH
+  rm -rf -- "$scratch/vendor" # Only the disposable fixture unpack.
+fi
 export ACDE_APP_DATA="$scratch/data"
 export PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')"
 origin="http://127.0.0.1:$PORT"
