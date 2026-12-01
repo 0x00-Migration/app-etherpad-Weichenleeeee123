@@ -11,6 +11,7 @@ type Transform = (code: string, settings: {
 }) => { code: string };
 
 const mixedAssignment = /^\s*(?:exports\.[\w$]+|module\.exports)\s*=(?!=)/m;
+export const needsCommonJsBridge = (source: string) => mixedAssignment.test(source);
 const assignedNames = /\b(?:module\.)?exports\.([\w$]+)\s*=/g;
 
 export function registerEtherpadBridge(root: string, transform: Transform) {
@@ -22,7 +23,7 @@ export function registerEtherpadBridge(root: string, transform: Transform) {
     setup(build) {
       build.onLoad({ filter: new RegExp('^' + escapedRoot + '.*\\.ts$') }, ({path}) => {
         const input = readFileSync(path, 'utf8');
-        if (!mixedAssignment.test(input)) return { contents: input, loader: 'ts' };
+        if (!needsCommonJsBridge(input)) return { contents: input, loader: 'ts' };
         const transformed = transform(input, {
           loader: 'ts', format: 'cjs', target: 'node24', sourcefile: path,
         }).code.replace(/^#![^\n]*\n/, '');

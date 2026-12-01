@@ -1,0 +1,85 @@
+--- a/src/node/hooks/express/specialpages.ts
++++ b/src/node/hooks/express/specialpages.ts
+@@ -1,6 +1,7 @@
+ 'use strict';
+
+ import path from 'node:path';
++import {createHash} from 'node:crypto';
+ const eejs = require('../../eejs')
+ import fs from 'node:fs';
+ const fsp = fs.promises;
+@@ -147,7 +148,8 @@
+
+   return  {
+     output,
+-    hash: outputRaw.outputFiles[0].hash.replaceAll('/','2').replaceAll("+",'5').replaceAll("^","7")
++    hash: outputRaw.outputFiles[0].hash.replaceAll('/','2').replaceAll("+",'5').replaceAll("^","7"),
++    dependencies: Object.keys(outputRaw.metafile!.inputs).filter(input => input !== '<stdin>').sort(),
+   }
+ }
+
+@@ -283,6 +285,51 @@
+   handleUpdate()
+ }
+
++// Package the production UI with exactly the same rendered bootstrap source.
++// Only the isolated build worker can emit artifacts; acdev itself provides
++// ACDE_APP_ID and cannot enter this fallback on-device.
++const packageBundle = (name: 'index'|'pad'|'history', source: string) => {
++  const digest = (input: string | Buffer) => createHash('sha256').update(input).digest('hex');
++  const sourceSha256 = digest(source);
++  const dependencyHash = (dependencies: string[]) => {
++    const root = fs.realpathSync(settings.root);
++    const hash = createHash('sha256');
++    for (const name of dependencies) {
++      if (typeof name !== 'string' || path.isAbsolute(name)) {
++        throw new Error('Invalid packaged Etherpad browser dependency');
++      }
++      const file = fs.realpathSync(path.resolve(root, name));
++      const local = path.relative(root, file);
++      if (!local || local === '..' || local.startsWith('..' + path.sep) || path.isAbsolute(local)) {
++        throw new Error('Packaged browser dependency is outside the Etherpad release');
++      }
++      hash.update(JSON.stringify([name, digest(fs.readFileSync(file))]));
++    }
++    return hash.digest('hex');
++  };
++  const buildDir = process.env.DOPAME_BUILD_BUNDLES;
++  if (buildDir && !process.env.ACDE_APP_ID && !process.env.ACDE_APP_SOCKETS) {
++    if (!path.isAbsolute(buildDir)) throw new Error('Build bundle output must be absolute');
++    const bundle = convertTypescript(source);
++    fs.writeFileSync(path.join(buildDir, name + '.js'), bundle.output, {flag: 'wx'});
++    const metadata = {
++      hash: bundle.hash, sourceSha256, outputSha256: digest(bundle.output),
++      dependencies: bundle.dependencies, dependencySha256: dependencyHash(bundle.dependencies),
++    };
++    fs.writeFileSync(path.join(buildDir, name + '.json'), JSON.stringify(metadata), {flag: 'wx'});
++    return bundle;
++  }
++  const dir = path.join(settings.root, 'dopame-precompiled');
++  const metadata = JSON.parse(fs.readFileSync(path.join(dir, name + '.json'), 'utf8'));
++  const output = fs.readFileSync(path.join(dir, name + '.js'), 'utf8');
++  if (metadata.sourceSha256 !== sourceSha256 || !Array.isArray(metadata.dependencies) ||
++      metadata.dependencySha256 !== dependencyHash(metadata.dependencies) ||
++      metadata.outputSha256 !== digest(output) || !/^[a-zA-Z0-9]+$/.test(metadata.hash)) {
++    throw new Error('Stale or damaged precompiled Etherpad browser bundle: ' + name);
++  }
++  return {hash: metadata.hash, output};
++};
++
+ const convertTypescriptWatched = (content: string, cb: (output:string, hash: string)=>void) => {
+   build({
+     stdin: {
+@@ -354,9 +401,9 @@
+   let fileNameTimeSlider: string
+   let fileNameIndex: string
+   if(process.env.NODE_ENV === "production"){
+-    const padSliderWrite = convertTypescript(padString)
+-    const timeSliderWrite = convertTypescript(timeSliderString)
+-    const indexWrite = convertTypescript(indexString)
++    const padSliderWrite = packageBundle('pad', padString)
++    const timeSliderWrite = packageBundle('history', timeSliderString)
++    const indexWrite = packageBundle('index', indexString)
+
+     fileNamePad = `padbootstrap-${padSliderWrite.hash}.min.js`
+     fileNameTimeSlider = `timeSliderBootstrap-${timeSliderWrite.hash}.min.js`

@@ -205,11 +205,9 @@ dedicated test session only if you prefer to attach rather than launch a
 disposable headless desktop. The probe has not yet been exercised with the
 actual native runtime. Do not count the Chromium event control as that run.
 
-Bundled Linux x86-64 esbuild still compiles runtime material on-device.
-WSL2 proved this component could start there ahead of the native format
-retest; it did not establish the contest runtime's constraints. Switching
-to precomputed bundles would also affect dynamically rendered bootstrap
-code and the Bun bridge, so that remains a separately verified change.
+The prior formatting checkpoint ran esbuild on-device. WSL2 proved the
+compiler could start in that environment; it did not establish the contest
+runtime's constraints. See the build-time compiler checkpoint below.
 
 ## Readiness on an upstream startup failure
 
@@ -220,3 +218,38 @@ built package, `./scripts/probe-boot-failure.sh` injects a failure in a
 disposable copy, then verifies the app signal stays failed and the home
 request returns a readable HTTP 503. Normal package startup is checked
 separately.
+
+
+## Build-time compiler checkpoint
+
+Production packaging applies the pinned patches first, then precompiles the
+mixed CommonJS/TypeScript sources selected by the port's Bun bridge. It
+renders the three production browser bootstraps (home, pad, timeslider)
+through the actual upstream startup hooks in an isolated loopback build
+worker with temporary private data. None of that data is packaged. The
+Linux release compiler runs only on the build machine.
+
+The packaged Bun worker checks both source and generated-code SHA-256 for
+loaded mixed server modules. Etherpad's production browser routes check
+the currently rendered EEJS bootstrap source, its bundled source
+dependencies, and emitted JavaScript before using the packaged bundle. A mismatched or incomplete package fails
+closed rather than using stale output or silently falling back to
+runtime compilation. Dynamic plugin installation and changes to bootstrap
+inputs are outside this frozen package profile; rebuild after such changes.
+
+`bun run build` disables all packaged esbuild helper executables after
+precompiling. The wrappers remain for upstream package resolution. To
+repeat the isolated failures and normal behavior with the fresh package:
+
+```sh
+for mode in frontend-source frontend-dependency frontend-output backend-source backend-output; do
+  ./scripts/probe-boot-failure.sh "$mode"
+done
+./scripts/probe-packaged.sh
+```
+
+Run the browser-control commands above with this same package to verify
+that cold launch, collaboration, chat, formatting, file export, revision
+playback and persistence still work with no executable esbuild in the
+app tree. This does not certify the Dec 4 native runtime or other native
+dependencies such as the x86-64 RustyDB Node-API binary.

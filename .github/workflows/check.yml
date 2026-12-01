@@ -32,8 +32,11 @@ jobs:
           echo "$HOME/.acdev/bin" >> "$GITHUB_PATH"
       - run: acdev --version
       - run: bun install --frozen-lockfile
+      - run: bun test src/backend/startup-listener.test.ts
       - run: bun run build
       - run: ./scripts/probe-packaged.sh
+      - run: ./scripts/probe-boot-failure.sh frontend-dependency
+      - run: ./scripts/probe-boot-failure.sh backend-output
       # Upload one tarball: copying the .acde tree through a generic artifact
       # uploader would lose executable bits and pnpm's relative symlinks.
       - run: tar -czf etherpad-dopame-linux-x86_64.tar.gz .acde

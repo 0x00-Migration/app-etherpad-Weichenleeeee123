@@ -31,6 +31,8 @@ test ! -e .acde/backend/vendor/etherpad
 # The contest's 0.1.3 does not include backend.files. Its package maps the
 # existing backend/ tree to the app's backend assets, so stage into that tree.
 cp -a "$stage/opt/etherpad" .acde/backend/vendor/etherpad
+mkdir -m 700 "$stage/precompile-work"
+bun "$repo/scripts/precompile-etherpad.ts" "$repo/.acde/backend" "$stage/precompile-work"
 test -f .acde/backend/server.js
 test -f .acde/backend/acde-listen.js
 test -f .acde/backend/vendor/etherpad/src/templates/pad.html

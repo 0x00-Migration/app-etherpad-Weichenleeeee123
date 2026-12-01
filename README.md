@@ -18,6 +18,8 @@ The build uses acdev 0.1.3, Bun 1.4.5, dpkg-deb and patch. CI preserves the
 package’s relative links and executable bits in a tarball. Extract it before
 inspecting or installing `.acde` with `acdev install .acde`. Run the build
 script first; a direct source-tree install omits the bundled vendor files.
+The build precompiles the mixed server sources and browser bundles; the
+packaged worker does not run esbuild on-device.
 No binary or pad data is committed.
 
 ## AI tools
