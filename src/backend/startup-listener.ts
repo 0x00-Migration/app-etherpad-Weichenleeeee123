@@ -44,12 +44,21 @@ export async function startListener(port: number) {
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark">
 <title>Starting Etherpad</title></head><body><main><h1>Starting Etherpad</h1>
 <p>The first launch prepares Etherpad’s files. This page will open the editor when it’s ready.</p>
-<p><a href="">Reload manually</a></p></main>
+<p><a id="reload" href="">Reload manually</a></p></main>
 <script nonce="${nonce}">
+function openFreshDocument() {
+  const url = new URL(location.href);
+  url.searchParams.set('__etherpad_start', Date.now().toString());
+  location.replace(url.href);
+}
+document.getElementById('reload').addEventListener('click', (event) => {
+  event.preventDefault();
+  openFreshDocument();
+});
 async function check() {
   try {
     const response = await fetch('${readyPath}', {cache: 'no-store'});
-    if (response.status === 204) { location.reload(); return; }
+    if (response.status === 204) { openFreshDocument(); return; }
   } catch (error) {}
   setTimeout(check, 500);
 }

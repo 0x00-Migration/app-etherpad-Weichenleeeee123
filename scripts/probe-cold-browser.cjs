@@ -43,7 +43,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
       catch { await new Promise((done) => setTimeout(done, 30)); }
     }
     assert.equal(early?.status, 503, 'worker must listen before Etherpad itself is ready');
-    const response = await page.goto(origin, {waitUntil: 'domcontentloaded'});
+    const response = await page.goto(origin + '/?keep=sample#original-path', {waitUntil: 'domcontentloaded'});
     assert.equal(response.status(), 200);
     assert.equal(response.headers()['cache-control'], 'no-store');
     const loading = page.getByRole('heading', {name: 'Starting Etherpad'});
@@ -53,6 +53,12 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
 
     // The page itself, not this test, reloads after same-origin readiness.
     await page.locator('#padname').waitFor({timeout: 90000});
+    const readyUrl = new URL(page.url());
+    assert.equal(readyUrl.origin, origin);
+    assert.equal(readyUrl.pathname, '/');
+    assert.equal(readyUrl.searchParams.get('keep'), 'sample');
+    assert.equal(readyUrl.hash, '#original-path');
+    assert.match(readyUrl.searchParams.get('__etherpad_start') || '', /^\d+$/);
     assert.equal((await page.request.get(origin + '/__dopame_ready')).status(), 204);
     await page.locator('#padname').fill('cold-start-control');
     await page.locator('#go2Name button[type=submit]').click();

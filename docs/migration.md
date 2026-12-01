@@ -139,7 +139,8 @@ The first run copies the pinned runtime tree into private app storage. On
 slower disks this can exceed the native shell's first-navigation timeout.
 The worker now binds the existing app listener before copying. On a cold
 navigation it returns a no-cache loading page, which polls a same-origin
-readiness path and reloads automatically once Etherpad has attached its
+readiness path and opens a fresh URL (preserving the pad path and query)
+when the shell might otherwise reuse the loading document. Etherpad has then attached its
 Express and Socket.IO handlers to that **same** listener. It does not open
 a separate port or expose a proxy.
 
