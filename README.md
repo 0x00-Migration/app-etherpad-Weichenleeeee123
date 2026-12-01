@@ -2,28 +2,34 @@
 
 ## Build and run from source
 
-**The complete package build is `bun run build`.** Run it on Linux x86_64
-with Bun 1.4.5, acdev 0.1.3, curl, GNU binutils (`ar`), GNU tar, patch and
-sha256sum. Debian's `dpkg-deb` is an alternative to `ar` for extraction.
+Use the organizer template's install, check and build sequence on Linux
+x86_64 with Bun 1.4.5, acdev 0.1.3, curl, GNU binutils (`ar`), GNU
+tar/gzip, patch and sha256sum. Debian's `dpkg-deb` can replace `ar` for
+unpacking the upstream release.
 
 ```sh
 bun install --frozen-lockfile
 acdev check --platform linux
-bun run build
+acdev build
 acdev check .acde --platform linux
 ```
 
-The build downloads the pinned upstream release and checks its SHA-256
-before unpacking it. If you already have the same release asset, pass
-`bun run build /path/to/etherpad_3.3.22-1_amd64.deb` instead. The checkout's
-upstream submodule is a source reference, not an additional download
-needed by this build. The app itself needs no external server or network.
+The root install script downloads and SHA-256-checks the pinned release,
+precompiles it and prepares one ignored local asset. The submodule is a
+source reference, not an additional build download. `acdev check` alone
+does not prepare the asset. Run the install first on a clean checkout;
+`acdev build` then emits the runtime bundle beside its server code, not in
+the web directory. It also works with an explicit `acdev build --out DIR`.
 
-The pinned acdev's bare `acdev build` checks and generates the app shell,
-**but does not copy the Etherpad runtime into the package**. The command
-above runs acdev and then assembles that runtime and its verified bundles.
-GitHub Actions runs that same complete build. Install or launch the
-resulting `.acde` directory, not a fresh acdev build from the source root:
+For a cached, verified release file, install the SDK without the automatic
+preparation and run the convenience wrapper:
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bun run build /path/to/etherpad_3.3.22-1_amd64.deb
+```
+
+Install or launch the resulting package:
 
 ```sh
 acdev install .acde
@@ -32,9 +38,9 @@ acdev dev .acde --desktop dopame
 ```
 
 Use the regular Dopame desktop for the two-window test. A headless machine
-needs a supported graphics driver and private Unix sockets. When
-transferring a package, keep it in a tar archive so its relative links and
-file permissions survive extraction.
+needs a supported graphics driver and private Unix sockets. Transfer the
+whole package as a tar archive rather than picking individual files. The
+app itself needs no outside server or network at runtime.
 
 ## Upstream
 
@@ -54,8 +60,9 @@ file permissions survive extraction.
   listener while the app prepares its private data.
 - Patch 0005: recognize the native renderer's modern keyboard events for
   the B/I/U formatting shortcuts.
-- Patch 0006 and the package script: prebuild browser and Bun bridge code,
-  verify source and output digests, and disable on-device esbuild helpers.
+- Patch 0006 and the package scripts: prebuild browser and Bun bridge
+  code, verify source and output digests, and disable on-device esbuild.
+  Bun bundles the prepared runtime as one digest-checked backend asset.
 
 The numbered patches are in [patches/](patches/). The app uses Etherpad's
 own changesets, operational transform, chat, history, and export routines.
@@ -67,8 +74,9 @@ own changesets, operational transform, chat, history, and export routines.
   requests through the private acdev listener
   `$ACDE_APP_SOCKETS/3000.sock`. There is no public app listener.
 - **Installed on site:** no additional application service, database, or
-  accounts. App data stays in `$ACDE_APP_DATA`; opening a pad offline is
-  supported once bundled.
+  accounts. On first launch Bun extracts the verified runtime only under
+  `$ACDE_APP_DATA`, and the live database stays outside the archive.
+  Opening a pad offline is supported once bundled.
 
 ## Checking the core features
 
@@ -111,6 +119,6 @@ An earlier native WSL2 acdev 0.1.3 run with the same cold handover passed
 native cold launch, typing, and saved text. The latest package has passed
 Chromium controls for editing, formatting, two-page collaboration, chat,
 downloads, history, and persistence. These are not a native Dopame
-acceptance result. The latest package's full native checklist remains
-unverified. See [migration notes](docs/migration.md) for automated probes,
+acceptance result. The latest package's full native checklist, including native shell
+broker handling of the backend asset URL, remains unverified. See [migration notes](docs/migration.md) for automated probes,
 including a two-window acdev driver test.

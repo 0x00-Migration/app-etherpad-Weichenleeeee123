@@ -77,11 +77,12 @@ does **not** check actual history playback or the Dopame runtime.
 
 ## Packaged backend checkpoint
 
-`bun run build [verified cached .deb]` verifies and stages the official Linux
-x86_64 release under `.acde/backend/vendor` after acdev has assembled the app.
-The packaged app does not contact GitHub or install dependencies at runtime.
-CI archives the resulting tree rather than uploading its files individually
-because Etherpad relies on relative package links and executable permissions.
+Use the README's source install/check/build sequence. The install prepares
+one ignored, digest-verified runtime archive from the pinned Linux x86_64
+release. acdev emits it as a private backend-side asset via Bun's file
+loader. It is not copied to the web output. The packaged worker does not
+contact GitHub or install dependencies at runtime. CI archives its package
+rather than uploading files individually.
 
 The worker requires Bun and an absolute `ACDE_APP_DATA`. It prepares a
 versioned runtime cache there and writes settings and the RustyDB pad store
@@ -253,3 +254,37 @@ that cold launch, collaboration, chat, formatting, file export, revision
 playback and persistence still work with no executable esbuild in the
 app tree. This does not certify the Dec 4 native runtime or other native
 dependencies such as the x86-64 RustyDB Node-API binary.
+
+## Standard acdev build checkpoint
+
+The assigned template runs frozen Bun install, `acdev check`, then bare
+`acdev build`. Framework mode remains `none` so the native-tested
+backend-rendered slash entry survives. The root install generates an
+ignored compressed runtime input and its SHA-256. Bun's documented
+`type: 'file'` import then gives acdev a relocatable hashed asset beside
+the bundled backend. A fresh source checkout needs the install step before
+building. It is not sufficient to run source check alone.
+
+In the local proof the prepared input and final package were each about
+46 MiB; an extracted runtime cache was about 240 MiB. Build-time precompilation
+uses a disposable input and worker copy, so allow about 550 MiB of scratch
+space plus existing project data. The app verifies the complete digest
+before extraction and publishes a digest-named cache only after successful
+extraction. An interrupted partial directory is ignored on next boot; it
+is not removed automatically, because another process might own it. Each
+normal app instance uses one worker with multiple windows. Two independent
+workers on one private RustyDB file are not a supported configuration.
+
+`./scripts/probe-private-runtime.sh` kills a disposable worker during
+fresh extraction, restarts against the same private data, checks that an
+older cache is untouched, and verifies that a warm restart reuses the
+published cache. It also requests the hashed archive across plausible
+paths on the actual Etherpad HTTP server and requires 404 or 403. This
+does not establish the native shell's separate broker policy; the native
+driver probe checks those paths on the next authorized runtime. The
+archive contains only published code and compiled assets, never pad data.
+
+`./scripts/probe-boot-failure.sh archive-corrupt` tests the outer archive
+digest. The existing negative probes deliberately re-sign their
+scratch copies (never the shipped artifact) to exercise the inner source
+and generated-code drift checks independently.
