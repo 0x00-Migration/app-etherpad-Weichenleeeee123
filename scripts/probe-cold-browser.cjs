@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Browser-control regression for the private startup page and handover.
+const assert = require('node:assert/strict');
+const {spawn} = require('node:child_process');
+const {once} = require('node:events');
+const {mkdirSync, openSync, mkdtempSync, closeSync} = require('node:fs');
+const {createServer} = require('node:net');
+const {tmpdir} = require('node:os');
+const {resolve, join} = require('node:path');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
+
+(async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'etherpad-cold-'));
+  const data = join(scratch, 'data');
+  mkdirSync(data, {mode: 0o700});
+  const portPicker = createServer().listen(0, '127.0.0.1');
+  await once(portPicker, 'listening');
+  const {port} = portPicker.address();
+  await new Promise((done) => portPicker.close(done));
+  const origin = `http://127.0.0.1:${port}`;
+  const bundle = resolve(process.env.ETHERPAD_PACKAGE_DIR || '.acde', 'backend/server.js');
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_BIN || undefined,
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  let worker;
+  let exited;
+  try {
+    const page = await browser.newPage();
+    const fd = openSync(join(scratch, 'startup.log'), 'wx', 0o600);
+    worker = spawn(process.env.BUN_BIN || 'bun', [bundle], {
+      env: {...process.env, ACDE_APP_DATA: data, PORT: String(port)},
+      cwd: scratch, stdio: ['ignore', fd, fd],
+    });
+    exited = new Promise((done) => worker.once('close', done));
+    worker.on('error', (err) => console.error('Cannot run packaged Bun worker:', err));
+    closeSync(fd);
+    const start = Date.now();
+    let early;
+    while (Date.now() - start < 4500 && !early && worker.exitCode == null) {
+      try { early = await fetch(origin + '/__dopame_ready', {signal: AbortSignal.timeout(200)}); }
+      catch { await new Promise((done) => setTimeout(done, 30)); }
+    }
+    assert.equal(early?.status, 503, 'worker must listen before Etherpad itself is ready');
+    const response = await page.goto(origin, {waitUntil: 'domcontentloaded'});
+    assert.equal(response.status(), 200);
+    assert.equal(response.headers()['cache-control'], 'no-store');
+    const loading = page.getByRole('heading', {name: 'Starting Etherpad'});
+    await loading.waitFor({timeout: 2000});
+    const startupMs = Date.now() - start;
+    assert(startupMs < 5000, 'the loading page must beat the runtime navigation timeout');
+
+    // The page itself, not this test, reloads after same-origin readiness.
+    await page.locator('#padname').waitFor({timeout: 90000});
+    assert.equal((await page.request.get(origin + '/__dopame_ready')).status(), 204);
+    await page.locator('#padname').fill('cold-start-control');
+    await page.locator('#go2Name button[type=submit]').click();
+    const editor = page.locator('#innerdocbody[contenteditable=true]');
+    await editor.waitFor({timeout: 15000});
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText('Cold handover edit');
+    await editor.getByText('Cold handover edit', {exact: true}).waitFor({timeout: 10000});
+    console.log(`COLD_BROWSER_CONTROL_PASS: loading page at ${startupMs} ms, automatic handover to the actual pad and editor.`);
+  } finally {
+    await browser.close();
+    if (worker != null && worker.exitCode == null) {
+      worker.kill('SIGTERM');
+      const hardStop = setTimeout(() => worker.kill('SIGKILL'), 6000);
+      await exited;
+      clearTimeout(hardStop);
+    }
+    console.log('Cold launch diagnostics: ' + scratch);
+  }
+})().catch((err) => { console.error(err); process.exitCode = 1; });

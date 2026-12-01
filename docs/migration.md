@@ -132,3 +132,27 @@ acceptance table in two app windows. Check that keyboard input, same-origin
 Socket.IO, file downloads and persistence behave there too. The old import
 dialog retains upstream's hidden iframe transport; file import is not part of
 this verification.
+
+## Cold-start handover
+
+The first run copies the pinned runtime tree into private app storage. On
+slower disks this can exceed the native shell's first-navigation timeout.
+The worker now binds the existing app listener before copying. On a cold
+navigation it returns a no-cache loading page, which polls a same-origin
+readiness path and reloads automatically once Etherpad has attached its
+Express and Socket.IO handlers to that **same** listener. It does not open
+a separate port or expose a proxy.
+
+To repeat the isolated browser control from a newly built package:
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \\
+  ./scripts/probe-cold-browser.cjs
+```
+
+The test requires an initial loading document before the app is ready, then
+waits for the document to reload itself and edits a real pad. This is a
+browser control; use a new private data directory in the native shell to
+repeat the cold-start check there. On WSL, extracting the package onto the
+Linux filesystem instead of a mounted Windows directory can also reduce
+first-run copy time.

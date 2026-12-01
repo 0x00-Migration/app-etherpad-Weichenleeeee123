@@ -6,10 +6,11 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { registerEtherpadBridge } from './src/backend/etherpad-bun-bridge';
+import { earlyListener, startListener } from './src/backend/startup-listener';
 
 const version = '3.3.22';
 // Bump when the installed release or downstream patches change.
-const cacheVersion = version + '-1-dopame3';
+const cacheVersion = version + '-1-dopame4';
 const dataEnv = process.env.ACDE_APP_DATA;
 if (!dataEnv || !isAbsolute(dataEnv)) throw new Error('A private absolute ACDE_APP_DATA path is required');
 if (!process.versions.bun) throw new Error('This Etherpad port requires Bun');
@@ -26,6 +27,9 @@ const compilerSuffix = join('node_modules', 'esbuild', 'lib', 'main.js');
 
 process.umask(0o077);
 process.env.NODE_ENV = 'production';
+const listener = await startListener(port);
+const globals = globalThis as unknown as Record<symbol, typeof listener | undefined>;
+globals[earlyListener] = listener;
 await mkdir(parent, { recursive: true, mode: 0o700 });
 if (!existsSync(marker)) {
   const candidate = join(parent, '.etherpad-preparing-' + randomUUID());
@@ -66,6 +70,8 @@ const server = require(join(app, 'src/node/server.ts'));
 if (typeof server.start !== 'function' || typeof server.stop !== 'function')
   throw new Error('The bundled Etherpad boot interface changed');
 await server.start();
+listener.markReady();
+delete globals[earlyListener];
 for (const signal of ['SIGTERM', 'SIGINT']) {
   process.once(signal, async () => {
     try { await server.stop(); }

@@ -1,0 +1,33 @@
+--- a/src/node/hooks/express.ts
++++ b/src/node/hooks/express.ts
+@@ -102,6 +102,10 @@
+   await closeServer();
+
+   const app = express(); // New syntax for express v3
++  // Dopame already serves a startup page on the private app socket. Reuse
++  // that server once so Socket.IO attaches to the exact same listener.
++  const earlyListener = !settings.ssl &&
++      (globalThis as any)[Symbol.for('dopame.etherpad.early-listener')];
+
+   if (settings.ssl) {
+     console.log('SSL -- enabled');
+@@ -125,7 +129,7 @@
+     exports.server = https.createServer(options, app);
+   } else {
+     const http = require('http');
+-    exports.server = http.createServer(app);
++    exports.server = earlyListener ? earlyListener.adopt(app) : http.createServer(app);
+   }
+
+   app.use((req, res, next) => {
+@@ -272,7 +276,9 @@
+       socketsEvents.emit('updated');
+     });
+   });
+-  await util.promisify(exports.server.listen).bind(exports.server)(settings.port, settings.ip);
++  if (!earlyListener) {
++    await util.promisify(exports.server.listen).bind(exports.server)(settings.port, settings.ip);
++  }
+   startTime.setValue(Date.now());
+   logger.info('HTTP server listening for connections');
+ };
