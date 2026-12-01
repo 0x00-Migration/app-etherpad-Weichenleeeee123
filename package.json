@@ -1,5 +1,5 @@
 {
-  "name": "my-app",
+  "name": "etherpad-dopame",
   "private": true,
   "type": "module",
   "scripts": {

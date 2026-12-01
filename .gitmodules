@@ -1,0 +1,3 @@
+[submodule "etherpad"]
+	path = upstream
+	url = https://github.com/ether/etherpad.git
