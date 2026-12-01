@@ -15,7 +15,7 @@ reviewable; never add binary builds or live pad data to source control.
 - The contest runtime documents that iframe-based editing surfaces do not work.
   Upstream initializes nested `ace_outer` / `ace_inner` frames. Verify the
   runtime behavior and replace the embedding without replacing Etherpad's
-  collaboration protocol. Native Chromium success alone is not a Dopame pass.
+  collaboration protocol; see the iframe-free checkpoint below. Native Chromium success alone is not a Dopame pass.
 - Verify same-origin Socket.IO under the runtime, not just separately on TCP.
   Avoid opening a public listener. Two Dopame windows must reach one backend.
 
@@ -108,3 +108,27 @@ the pad room, preserving a shared author and independent live connections.
 `scripts/probe-shared-cookie.cjs` verifies the same HttpOnly author cookie,
 the same author identity, and editing in both directions against a disposable
 loopback worker.
+
+
+## Iframe-free editing and history
+
+The downstream port mounts upstream Ace directly in the pad page, using a
+scroll container instead of the two editor frames. It retains Etherpad's
+document model, changesets, storage and collaboration protocol. History opens
+as an ordinary page rather than an in-pad history iframe, preserving
+Etherpad's previous/next controls and revision rendering.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
+  ./scripts/probe-packaged.sh "$PWD/scripts/probe-flat-browser.cjs"
+```
+
+The control uses two Chromium pages sharing the same cookie partition, verifies
+bidirectional editing and chat, bold and list formatting, saved HTML and text
+downloads, visibly earlier and later revisions, reopening, and worker restart.
+The final Dopame review still needs the native shell: install the built package
+with `acdev install .acde` on Linux x86_64 with Bun 1.4.5, then follow the
+acceptance table in two app windows. Check that keyboard input, same-origin
+Socket.IO, file downloads and persistence behave there too. The old import
+dialog retains upstream's hidden iframe transport; file import is not part of
+this verification.

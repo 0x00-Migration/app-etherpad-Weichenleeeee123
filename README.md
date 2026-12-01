@@ -4,9 +4,9 @@ Migration of [Etherpad](https://github.com/ether/etherpad), v3.3.22, pinned to
 `6fd6a8715c1a196087fb21859135e67a0e9125ec` in `upstream/`. The upstream
 Apache-2.0 license is preserved in [LICENSE](LICENSE).
 
-**Review checkpoint (Linux x86_64):** the packaged Bun backend and original
-Etherpad web client work in Chromium. Editing in Dopame itself is not yet
-verified. See [migration notes](docs/migration.md).
+**Review checkpoint (Linux x86_64):** the packaged Bun backend runs upstream
+Etherpad with an iframe-free editor. The acceptance checks pass in Chromium;
+the Dopame shell is not yet verified. See [migration notes](docs/migration.md).
 
 ```sh
 bun install --frozen-lockfile
@@ -16,7 +16,9 @@ bun run build
 
 The build uses acdev 0.1.3, Bun 1.4.5, dpkg-deb and patch. CI preserves the
 package’s relative links and executable bits in a tarball. Extract it before
-inspecting or installing `.acde`. No binary or pad data is committed.
+inspecting or installing `.acde` with `acdev install .acde`. Run the build
+script first; a direct source-tree install omits the bundled vendor files.
+No binary or pad data is committed.
 
 ## AI tools
 

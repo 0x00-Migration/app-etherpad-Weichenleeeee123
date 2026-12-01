@@ -1,0 +1,944 @@
+--- a/src/node/hooks/express/specialpages.ts
++++ b/src/node/hooks/express/specialpages.ts
+@@ -246,13 +246,6 @@
+       })
+
+       setRouteHandler("/p/:pad/timeslider", (req: any, res: any, next: Function) => {
+-        // Direct visits (legacy bookmarks) get redirected back to the pad,
+-        // where the in-pad PadModeController handles entering history mode.
+-        // The iframe used by history mode requests this URL with ?embed=1
+-        // and gets the full timeslider HTML rendered for embedded use.
+-        if (req.query.embed !== '1') {
+-          return res.redirect(302, `../${encodeURIComponent(req.params.pad)}`);
+-        }
+         ensureAuthorTokenCookie(req, res, settings);
+         // The below might break for pads being rewritten
+         const isReadOnly = !webaccess.userCanModify(req.params.pad, req);
+@@ -272,7 +265,7 @@
+           req,
+           toolbar,
+           isReadOnly,
+-          embed: true,
++          embed: req.query.embed === '1',
+           entrypoint: proxyPath + '/watch/timeslider?hash=' + hash,
+           settings: settings.getPublicSettings(),
+           socialMetaHtml,
+@@ -427,19 +420,6 @@
+
+     // serve timeslider.html under /p/$padname/timeslider
+     args.app.get('/p/:pad/timeslider', (req: any, res: any, next: Function) => {
+-      // Direct visits (legacy bookmarks) get redirected back to the pad,
+-      // where the in-pad PadModeController handles entering history mode.
+-      // The iframe used by history mode requests this URL with ?embed=1
+-      // and gets the full timeslider HTML rendered for embedded use.
+-      if (req.query.embed !== '1') {
+-        // Absolute path (not relative `../`) so Firefox and Chrome resolve
+-        // it identically — relative redirects from /p/:pad/timeslider are
+-        // technically well-defined but Firefox dropped a trailing-slash
+-        // case once that flaked the legacy-URL test (#7710).
+-        const proxyPath = sanitizeProxyPath(req);
+-        varyOnProxyPath(res);
+-        return res.redirect(302, `${proxyPath}/p/${encodeURIComponent(req.params.pad)}`);
+-      }
+       ensureAuthorTokenCookie(req, res, settings);
+       hooks.callAll('padInitToolbar', {
+         toolbar,
+@@ -454,7 +434,7 @@
+       res.send(eejs.require('ep_etherpad-lite/templates/timeslider.html', {
+         req,
+         toolbar,
+-        embed: true,
++        embed: req.query.embed === '1',
+         entrypoint: "../../"+fileNameTimeSlider,
+         settings: settings.getPublicSettings(),
+         socialMetaHtml,
+--- a/src/static/js/ace.ts
++++ b/src/static/js/ace.ts
+@@ -31,72 +31,6 @@
+ const ace2_inner = require('ep_etherpad-lite/static/js/ace2_inner')
+ import html10n from './vendors/html10n';
+ const debugLog = (...args) => {};
+-const cl_plugins = require('ep_etherpad-lite/static/js/pluginfw/client_plugins')
+-const rJQuery = require('ep_etherpad-lite/static/js/rjquery')
+-// The inner and outer iframe's locations are about:blank, so relative URLs are relative to that.
+-// Firefox and Chrome seem to do what the developer intends if given a relative URL, but Safari
+-// errors out unless given an absolute URL for a JavaScript-created element.
+-const absUrl = (url) => new URL(url, window.location.href).href;
+-
+-const eventFired = async (obj, event, cleanups = [], predicate = () => true) => {
+-  if (typeof cleanups === 'function') {
+-    predicate = cleanups;
+-    cleanups = [];
+-  }
+-  await new Promise((resolve, reject) => {
+-    let cleanup;
+-    const successCb = () => {
+-      if (!predicate()) return;
+-      debugLog(`Ace2Editor.init() ${event} event on`, obj);
+-      cleanup();
+-      resolve();
+-    };
+-    const errorCb = (evt) => {
+-      // Ignore error events from browser extension scripts — they are unrelated
+-      // to Etherpad and should not block editor initialization.
+-      // See https://github.com/ether/etherpad-lite/issues/6802
+-      const src = evt?.target?.src || evt?.filename || '';
+-      if (/^(moz|chrome|safari)-extension:\/\//.test(src)) {
+-        debugLog('Ace2Editor.init() ignoring error from browser extension:', src);
+-        return;
+-      }
+-      const err = new Error(`Ace2Editor.init() error event while waiting for ${event} event`);
+-      debugLog(`${err} on object`, obj);
+-      cleanup();
+-      reject(err);
+-    };
+-    cleanup = () => {
+-      cleanup = () => {};
+-      obj.removeEventListener(event, successCb);
+-      obj.removeEventListener('error', errorCb);
+-    };
+-    cleanups.push(cleanup);
+-    obj.addEventListener(event, successCb);
+-    obj.addEventListener('error', errorCb);
+-  });
+-};
+-
+-// Resolves when the frame's document is ready to be mutated. Browsers seem to be quirky about
+-// iframe ready events so this function throws the kitchen sink at the problem. Maybe one day we'll
+-// find a concise general solution.
+-const frameReady = async (frame) => {
+-  // Can't do `const doc = frame.contentDocument;` because Firefox seems to asynchronously replace
+-  // the document object after the frame is first created for some reason. ¯\_(ツ)_/¯
+-  const doc = () => frame.contentDocument;
+-  const cleanups = [];
+-  try {
+-    await Promise.race([
+-      eventFired(frame, 'load', cleanups),
+-      eventFired(frame.contentWindow, 'load', cleanups),
+-      eventFired(doc(), 'load', cleanups),
+-      eventFired(doc(), 'DOMContentLoaded', cleanups),
+-      eventFired(doc(), 'readystatechange', cleanups, () => doc.readyState === 'complete'),
+-    ]);
+-  } finally {
+-    for (const cleanup of cleanups) cleanup();
+-  }
+-};
+-
+ const Ace2Editor = function () {
+   let info = {editor: this};
+   let loaded = false;
+@@ -160,19 +94,10 @@
+   // changes, and modify the changeset to be applied by applyPreparedChangesetToBase accordingly.
+   this.prepareUserChangeset = () => loaded ? info.ace_prepareUserChangeset() : null;
+
+-  const addStyleTagsFor = (doc, files) => {
+-    for (const file of files) {
+-      const link = doc.createElement('link');
+-      link.rel = 'stylesheet';
+-      link.type = 'text/css';
+-      link.href = absUrl(encodeURI(file));
+-      doc.head.appendChild(link);
+-    }
+-  };
+-
+   this.destroy = pendingInit(() => {
+     info.ace_dispose();
+-    info.frame.parentNode.removeChild(info.frame);
++    info.frame.remove();
++    info.styleNodes.forEach((node) => node.remove());
+     info = null; // prevent IE 6 closure memory leaks
+   });
+
+@@ -180,196 +105,71 @@
+     debugLog('Ace2Editor.init()');
+     this.importText(initialCode);
+
+-    const includedCSS = [
++    // Use the page DOM rather than nested frames: Dopame's editor and
++    // selection services operate on top-level contenteditable elements.
++    const mount = document.getElementById(containerId);
++    const frame = document.createElement('div');
++    frame.className = 'dopame-ace-scroll';
++    info.frame = frame;
++    info.styleNodes = [];
++    mount.appendChild(frame);
++
++    const outer = document.createElement('div');
++    outer.id = 'outerdocbody';
++    outer.classList.add('outerdocbody', ...pluginUtils.clientPluginNames());
++    frame.appendChild(outer);
++
++    const side = document.createElement('div');
++    side.id = 'sidediv';
++    side.className = 'sidediv';
++    side.setAttribute('aria-hidden', 'true');
++    outer.appendChild(side);
++    const sideInner = document.createElement('div');
++    sideInner.id = 'sidedivinner';
++    sideInner.className = 'sidedivinner';
++    side.appendChild(sideInner);
++    const metrics = document.createElement('div');
++    metrics.id = 'linemetricsdiv';
++    metrics.setAttribute('aria-hidden', 'true');
++    metrics.textContent = 'x';
++    outer.appendChild(metrics);
++
++    const inner = document.createElement('div');
++    inner.id = 'innerdocbody';
++    inner.className = 'innerdocbody';
++    inner.setAttribute('aria-label', 'Pad content');
++    inner.setAttribute('aria-describedby', 'editor-keyboard-hint');
++    inner.setAttribute('spellcheck', 'false');
++
++    const hint = document.createElement('div');
++    hint.id = 'editor-keyboard-hint';
++    hint.className = 'dopame-ace-hint';
++    hint.textContent = html10n.get('pad.editor.keyboardHint') ||
++        'Press Escape to exit the editor. Press Alt+F9 to access the toolbar.';
++    outer.appendChild(hint);
++    outer.appendChild(inner);
++
++    // The skin and pad stylesheets are already active in the top-level page.
++    // Preserve plugin editor CSS and keep dynamic author styles on one sheet.
++    for (const file of [
+       `../static/css/iframe_editor.css?v=${clientVars.randomVersionString}`,
+-      `../static/css/pad.css?v=${clientVars.randomVersionString}`,
+       ...hooks.callAll('aceEditorCSS').map(
+-          // Allow urls to external CSS - http(s):// and //some/path.css
+           (p) => /\/\//.test(p) ? p : `../static/plugins/${p}`),
+-      `../static/skins/${clientVars.skinName}/pad.css?v=${clientVars.randomVersionString}`,
+-    ];
+-
+-    const skinVariants = clientVars.skinVariants.split(' ').filter((x) => x !== '');
+-
+-    const outerFrame = document.createElement('iframe');
+-    outerFrame.name = 'ace_outer';
+-    outerFrame.frameBorder = 0; // for IE
+-    outerFrame.title = 'Ether';
+-    // Some browsers do strange things unless the iframe has a src or srcdoc property:
+-    //   - Firefox replaces the frame's contentWindow.document object with a different object after
+-    //     the frame is created. This can be worked around by waiting for the window's load event
+-    //     before continuing.
+-    //   - Chrome never fires any events on the frame or document. Eventually the document's
+-    //     readyState becomes 'complete' even though it never fires a readystatechange event.
+-    //   - Safari behaves like Chrome.
+-    // srcdoc is avoided because Firefox's Content Security Policy engine does not properly handle
+-    // 'self' with nested srcdoc iframes: https://bugzilla.mozilla.org/show_bug.cgi?id=1721296
+-    outerFrame.src = '../static/empty.html';
+-    info.frame = outerFrame;
+-    document.getElementById(containerId).appendChild(outerFrame);
+-    const outerWindow = outerFrame.contentWindow;
+-
+-    debugLog('Ace2Editor.init() waiting for outer frame');
+-    await frameReady(outerFrame);
+-    debugLog('Ace2Editor.init() outer frame ready');
+-
+-    // Firefox might replace the outerWindow.document object after iframe creation so this variable
+-    // is assigned after the Window's load event.
+-    const outerDocument = outerWindow.document;
+-
+-    // <html> tag
+-    outerDocument.documentElement.classList.add('outer-editor', 'outerdoc', ...skinVariants);
+-
+-    // <head> tag
+-    addStyleTagsFor(outerDocument, includedCSS);
+-    const outerStyle = outerDocument.createElement('style');
+-    outerStyle.type = 'text/css';
+-    outerStyle.title = 'dynamicsyntax';
+-    outerDocument.head.appendChild(outerStyle);
+-
+-    // <body> tag
+-    outerDocument.body.id = 'outerdocbody';
+-    outerDocument.body.classList.add('outerdocbody', ...pluginUtils.clientPluginNames());
+-    const sideDiv = outerDocument.createElement('div');
+-    sideDiv.id = 'sidediv';
+-    sideDiv.classList.add('sidediv');
+-    // Line numbers are visual scaffolding, not content. Without aria-hidden,
+-    // screen readers iterate every number — see ether/etherpad#7255.
+-    sideDiv.setAttribute('aria-hidden', 'true');
+-    outerDocument.body.appendChild(sideDiv);
+-    const sideDivInner = outerDocument.createElement('div');
+-    sideDivInner.id = 'sidedivinner';
+-    sideDivInner.classList.add('sidedivinner');
+-    sideDiv.appendChild(sideDivInner);
+-    const lineMetricsDiv = outerDocument.createElement('div');
+-    lineMetricsDiv.id = 'linemetricsdiv';
+-    // Measurement-only node: holds a single "x" so the renderer can read
+-    // its computed line height. Without aria-hidden, AT exposes the stray
+-    // glyph as a "text leaf" sandwiched between the editor iframe and the
+-    // chat button — see ether/etherpad#7255 (comment "Ether X" announcement).
+-    lineMetricsDiv.setAttribute('aria-hidden', 'true');
+-    lineMetricsDiv.appendChild(outerDocument.createTextNode('x'));
+-    outerDocument.body.appendChild(lineMetricsDiv);
+-
+-    const innerFrame = outerDocument.createElement('iframe');
+-    innerFrame.name = 'ace_inner';
+-    innerFrame.title = 'pad';
+-    innerFrame.scrolling = 'no';
+-    innerFrame.frameBorder = 0;
+-    innerFrame.allowTransparency = true; // for IE
+-    // The iframe MUST have a src or srcdoc property to avoid browser quirks. See the comment above
+-    // outerFrame.srcdoc.
+-    innerFrame.src = 'empty.html';
+-    outerDocument.body.insertBefore(innerFrame, outerDocument.body.firstChild);
+-    const innerWindow = innerFrame.contentWindow;
+-
+-    debugLog('Ace2Editor.init() waiting for inner frame');
+-    await frameReady(innerFrame);
+-    debugLog('Ace2Editor.init() inner frame ready');
+-
+-    // Firefox might replace the innerWindow.document object after iframe creation so this variable
+-    // is assigned after the Window's load event.
+-    const innerDocument = innerWindow.document;
+-
+-    // <html> tag
+-    innerDocument.documentElement.classList.add('inner-editor', ...skinVariants);
+-
+-    // <head> tag
+-    addStyleTagsFor(innerDocument, includedCSS);
+-    //const requireKernel = innerDocument.createElement('script');
+-    //requireKernel.type = 'text/javascript';
+-    //requireKernel.src =
+-     //   absUrl(`../static/js/require-kernel.js?v=${clientVars.randomVersionString}`);
+-    //innerDocument.head.appendChild(requireKernel);
+-    // Pre-fetch modules to improve load performance.
+-    /*for (const module of ['ace2_inner', 'ace2_common']) {
+-      const script = innerDocument.createElement('script');
+-      script.type = 'text/javascript';
+-      script.src = absUrl(`../javascripts/lib/ep_etherpad-lite/static/js/${module}.js` +
+-                          `?callback=require.define&v=${clientVars.randomVersionString}`);
+-      innerDocument.head.appendChild(script);
+-    }*/
+-    const innerStyle = innerDocument.createElement('style');
+-    innerStyle.type = 'text/css';
+-    innerStyle.title = 'dynamicsyntax';
+-    innerDocument.head.appendChild(innerStyle);
+-    const headLines = [];
+-    hooks.callAll('aceInitInnerdocbodyHead', {iframeHTML: headLines});
+-    innerDocument.head.appendChild(
+-        innerDocument.createRange().createContextualFragment(headLines.join('\n')));
+-
+-    // <body> tag
+-    innerDocument.body.id = 'innerdocbody';
+-    innerDocument.body.classList.add('innerdocbody');
+-    // Deliberately no role="textbox" / aria-multiline: those put NVDA/JAWS
+-    // into focus mode (the whole pad becomes one flat edit field), which
+-    // hides links and headings from the rotor and suppresses arrow-key
+-    // line navigation. contenteditable=true already tells AT this is
+-    // editable; without textbox semantics AT can browse the content as a
+-    // document. See #7778 / #7255.
+-    innerDocument.body.setAttribute('aria-label', 'Pad content');
+-    innerDocument.body.setAttribute('aria-describedby', 'editor-keyboard-hint');
+-    innerDocument.body.setAttribute('spellcheck', 'false');
+-    innerDocument.body.appendChild(innerDocument.createTextNode('\u00A0')); // &nbsp;
+-/*
+-    debugLog('Ace2Editor.init() waiting for require kernel load');
+-    await eventFired(requireKernel, 'load');
+-    debugLog('Ace2Editor.init() require kernel loaded');
+-    const require = innerWindow.require;
+-    require.setRootURI(absUrl('../javascripts/src'));
+-    require.setLibraryURI(absUrl('../javascripts/lib'));
+-    require.setGlobalKeyPath('require');
+-*/
+-    // intentially moved before requiring client_plugins to save a 307
+-    innerWindow.Ace2Inner = ace2_inner;
+-    innerWindow.plugins = cl_plugins;
+-
+-    innerWindow.$ = innerWindow.jQuery = rJQuery.jQuery;
+-
+-    debugLog('Ace2Editor.init() waiting for plugins');
+-    /*await new Promise((resolve, reject) => innerWindow.plugins.ensure(
+-        (err) => err != null ? reject(err) : resolve()));*/
+-    debugLog('Ace2Editor.init() waiting for Ace2Inner.init()');
+-    await innerWindow.Ace2Inner.init(info, {
+-      inner: makeCSSManager(innerStyle.sheet),
+-      outer: makeCSSManager(outerStyle.sheet),
+-      parent: makeCSSManager(document.querySelector('style[title="dynamicsyntax"]').sheet),
+-    });
+-    debugLog('Ace2Editor.init() Ace2Inner.init() returned');
+-
+-    // Screen-reader-only keyboard hint, target of the inner body's
+-    // aria-describedby. Three things matter for AT to actually announce it:
+-    //
+-    //   1. Position: appended to the inner document's <head>. Anything in
+-    //      <body> gets wiped by Ace2Inner's line-model rebuild during the
+-    //      queued setBaseText/importText calls below. The ARIA spec lets
+-    //      aria-describedby resolve to any ID in the same document, so
+-    //      head placement is valid — screen readers look up by ID and
+-    //      read text content, rendering position doesn't matter.
+-    //   2. Exposure: NOT `hidden`. The HTML `hidden` attribute removes the
+-    //      node from the accessibility tree, so aria-describedby would
+-    //      resolve to a node with no exposed name. We leave the element
+-    //      visible in markup but unrendered (head children don't paint).
+-    //   3. Localization: html10n.get() returns undefined when translations
+-    //      are still loading (and Ace2Editor.init() races with that load),
+-    //      so seed with a hardcoded English fallback and re-pull the
+-    //      translated string on every html10n `localized` event — that
+-    //      keeps the text right both on first paint and on runtime
+-    //      language changes.
+-    const HINT_FALLBACK_EN =
+-        'Press Escape to exit the editor. Press Alt+F9 to access the toolbar.';
+-    const hint = innerDocument.createElement('div');
+-    hint.id = 'editor-keyboard-hint';
+-    const refreshHint = () => {
+-      const localized = html10n.get('pad.editor.keyboardHint');
+-      hint.textContent =
+-          (typeof localized === 'string' && localized) ? localized : HINT_FALLBACK_EN;
+-    };
+-    refreshHint();
+-    innerDocument.head.appendChild(hint);
+-    if (html10n && typeof html10n.bind === 'function') {
+-      html10n.bind('localized', refreshHint);
++    ]) {
++      const link = document.createElement('link');
++      link.rel = 'stylesheet';
++      link.href = new URL(file, window.location.href).href;
++      document.head.appendChild(link);
++      info.styleNodes.push(link);
+     }
++    const style = document.createElement('style');
++    document.head.appendChild(style);
++    info.styleNodes.push(style);
++    const dynamicCSS = makeCSSManager(style.sheet);
++    const parentCSS = makeCSSManager(document.querySelector('style[title="dynamicsyntax"]').sheet);
++    info.editorBody = inner;
++    info.editorOuter = outer;
++    await ace2_inner.init(info, {inner: dynamicCSS, outer: dynamicCSS, parent: parentCSS});
+
+     loaded = true;
+     doActionsPendingInit();
+--- a/src/static/js/ace2_inner.ts
++++ b/src/static/js/ace2_inner.ts
+@@ -58,30 +58,26 @@
+   let thisAuthor = '';
+
+   let disposed = false;
+-  const outerWin = document.getElementsByName("ace_outer")[0]
+-  const targetDoc = outerWin.contentWindow.document.getElementsByName("ace_inner")[0].contentWindow.document
+-  const targetBody = targetDoc.body
+-
+-  const focus = () => {
+-    targetBody.focus();
+-  };
+-
+-  const outerDoc = outerWin.contentWindow.document;
+-
+-  const sideDiv = outerDoc.getElementById('sidediv');
+-  const lineMetricsDiv = outerDoc.getElementById('linemetricsdiv');
+-  const sideDivInner = outerDoc.getElementById('sidedivinner');
++  const targetDoc = document;
++  const targetBody = editorInfo.editorBody;
++  const outer = editorInfo.editorOuter;
++  const viewport = editorInfo.frame;
++  const focus = () => targetBody.focus();
++
++  const sideDiv = outer.querySelector('#sidediv');
++  const lineMetricsDiv = outer.querySelector('#linemetricsdiv');
++  const sideDivInner = outer.querySelector('#sidedivinner');
+   const appendNewSideDivLine = () => {
+-    const lineDiv = outerDoc.createElement('div');
++    const lineDiv = targetDoc.createElement('div');
+     sideDivInner.appendChild(lineDiv);
+-    const lineSpan = outerDoc.createElement('span');
++    const lineSpan = targetDoc.createElement('span');
+     lineSpan.classList.add('line-number');
+-    lineSpan.appendChild(outerDoc.createTextNode(sideDivInner.children.length));
++    lineSpan.appendChild(targetDoc.createTextNode(sideDivInner.children.length));
+     lineDiv.appendChild(lineSpan);
+   };
+   appendNewSideDivLine();
+
+-  const scroll = new Scroll(outerWin);
++  const scroll = new Scroll(viewport);
+
+   let outsideKeyDown = noop;
+   let outsideKeyPress = (e) => true;
+@@ -687,7 +683,7 @@
+         // top-level `document` here would flip the whole page (toolbar, chrome)
+         // even though this is a per-pad content option — see issue #7900. The
+         // page direction is governed solely by the UI language (see l10n.ts).
+-        targetDoc.documentElement.dir = value ? 'rtl' : 'ltr';
++        targetBody.dir = value ? 'rtl' : 'ltr';
+       },
+       fadeinactiveauthorcolors: (value) => {
+         fadeInactiveAuthorColors = `${value}` !== 'false';
+@@ -2821,7 +2817,7 @@
+           evt.preventDefault();
+           doReturnKey();
+           scheduler.setTimeout(() => {
+-            outerWin.scrollBy(-100, 0);
++            viewport.scrollBy(-100, 0);
+           }, 0);
+           specialHandled = true;
+         }
+@@ -3216,6 +3212,9 @@
+     };
+     const browserSelection = targetDoc.getSelection();
+     if (browserSelection) {
++      // In a flat document the toolbar and chat share the page selection.
++      // Don't clear a selection outside the editor when ACE has no selection.
++      if (!selection && !targetBody.contains(browserSelection.anchorNode)) return;
+       browserSelection.removeAllRanges();
+       if (selection) {
+         isCollapsed = (selection.startPoint.node === selection.endPoint.node &&
+@@ -3296,22 +3295,11 @@
+     }
+     const range = browserSelection.getRangeAt(0);
+
+-    const isInBody = (n) => {
+-      while (n && !(n.tagName && n.tagName.toLowerCase() === 'body')) {
+-        n = n.parentNode;
+-      }
+-      return !!n;
+-    };
++    if (!targetBody.contains(range.startContainer) || !targetBody.contains(range.endContainer)) {
++      return null;
++    }
+
+     const pointFromRangeBound = (container, offset) => {
+-      if (!isInBody(container)) {
+-        // command-click in Firefox selects whole document, HEAD and BODY!
+-        return {
+-          node: targetBody,
+-          index: 0,
+-          maxIndex: 1,
+-        };
+-      }
+       const n = container;
+       const childCount = n.childNodes.length;
+       if (isNodeText(n)) {
+@@ -3392,12 +3380,12 @@
+   editorInfo.ace_getInInternationalComposition = () => inInternationalComposition;
+
+   const bindTheEventHandlers = () => {
+-    $(targetDoc).on('keydown', handleKeyEvent);
+-    $(targetDoc).on('keypress', handleKeyEvent);
+-    $(targetDoc).on('keyup', handleKeyEvent);
+-    $(targetDoc).on('click', handleClick);
++    $(targetBody).on('keydown', handleKeyEvent);
++    $(targetBody).on('keypress', handleKeyEvent);
++    $(targetBody).on('keyup', handleKeyEvent);
++    $(targetBody).on('click', handleClick);
+     // dropdowns on edit bar need to be closed on clicks on both pad inner and pad outer
+-    $(outerDoc).on('click', hideEditBarDropdowns);
++    $(outer).on('click', hideEditBarDropdowns);
+
+     // If non-nullish, pasting on a link should be suppressed.
+     let suppressPasteOnLink = null;
+@@ -3586,10 +3574,10 @@
+       }
+     });
+
+-    $(targetDoc.documentElement).on('compositionstart', () => {
++    $(targetBody).on('compositionstart', () => {
+       if (inInternationalComposition) return;
+       inInternationalComposition = new Promise((resolve) => {
+-        $(targetDoc.documentElement).one('compositionend', () => {
++        $(targetBody).one('compositionend', () => {
+           inInternationalComposition = null;
+           resolve();
+         });
+@@ -3633,24 +3621,16 @@
+     }
+   };
+
+-  const getInnerHeight = () => {
+-    const h = browser.opera ? outerWin.innerHeight : outerDoc.documentElement.clientHeight;
+-    if (h) return h;
+-
+-    // deal with case where iframe is hidden, hope that
+-    // style.height of iframe container is set in px
+-    return Number(editorInfo.frame.parentNode.style.height.replace(/[^0-9]/g, '') || 0);
+-  };
+-
+-  const getInnerWidth = () => outerDoc.documentElement.clientWidth;
++  const getInnerHeight = () => viewport.clientHeight;
++  const getInnerWidth = () => viewport.clientWidth;
+
+   const scrollXHorizontallyIntoView = (pixelX) => {
+-    const distInsideLeft = pixelX - outerWin.scrollX;
+-    const distInsideRight = outerWin.scrollX + getInnerWidth() - pixelX;
++    const distInsideLeft = pixelX - viewport.scrollLeft;
++    const distInsideRight = viewport.scrollLeft + getInnerWidth() - pixelX;
+     if (distInsideLeft < 0) {
+-      outerWin.scrollBy(distInsideLeft, 0);
++      viewport.scrollBy(distInsideLeft, 0);
+     } else if (distInsideRight < 0) {
+-      outerWin.scrollBy(-distInsideRight + 1, 0);
++      viewport.scrollBy(-distInsideRight + 1, 0);
+     }
+   };
+
+--- a/src/static/js/pad_editor.ts
++++ b/src/static/js/pad_editor.ts
+@@ -43,7 +43,7 @@
+       await self.ace.init('editorcontainer', '');
+       $('#editorloadingbox').hide();
+       // Listen for clicks on sidediv items
+-      const $outerdoc = $('iframe[name="ace_outer"]').contents().find('#outerdocbody');
++      const $outerdoc = $('#outerdocbody');
+       $outerdoc.find('#sidedivinner').on('click', 'div', function () {
+         const targetLineNumber = $(this).index() + 1;
+         window.location.hash = `L${targetLineNumber}`;
+@@ -275,7 +275,7 @@
+       v = getOption('showAuthorColors', true);
+       self.ace.setProperty('showsauthorcolors', v);
+       $('#chattext').toggleClass('authorColors', v);
+-      $('iframe[name="ace_outer"]').contents().find('#sidedivinner').toggleClass('authorColors', v);
++      $('#sidedivinner').toggleClass('authorColors', v);
+       padutils.setCheckbox($('#options-colorscheck'), v);
+
+       v = getOption('fadeInactiveAuthorColors', true);
+@@ -325,23 +325,9 @@
+ };
+
+ const focusOnHashedLine = (ace, lineNumberInt) => {
+-  const $aceOuter = $('iframe[name="ace_outer"]');
+-  const $outerdoc = $aceOuter.contents().find('#outerdocbody');
+-  const $inner = $aceOuter.contents().find('iframe').contents().find('#innerdocbody');
+-  const line = $inner.find(`div:nth-child(${lineNumberInt})`);
++  const line = $('#innerdocbody').children().eq(lineNumberInt - 1);
+   if (line.length === 0) return false;
+-
+-  let offsetTop = line.offset().top;
+-  offsetTop += parseInt($outerdoc.css('padding-top').replace('px', ''));
+-  const hasMobileLayout = $('body').hasClass('mobile-layout');
+-  if (!hasMobileLayout) offsetTop += parseInt($inner.css('padding-top').replace('px', ''));
+-  const $outerdocHTML = $aceOuter.contents().find('#outerdocbody').parent();
+-  $outerdoc.css({top: `${offsetTop}px`}); // Chrome
+-  // Direct scrollTop() (was previously $.animate({scrollTop}) for Firefox). The animation
+-  // workaround is no longer needed because focusOnLine() reapplies the scroll on a settle
+-  // interval until layout stabilises, which covers Firefox's late-layout behaviour without
+-  // an animated scroll fighting concurrent layout shifts.
+-  $outerdocHTML.scrollTop(offsetTop);
++  line[0].scrollIntoView({block: 'start', inline: 'nearest'});
+   const node = line[0];
+   ace.callWithAce((ace) => {
+     const selection = {
+@@ -366,12 +352,9 @@
+ exports.focusOnLine = (ace) => {
+   const lineNumberInt = getHashedLineNumber();
+   if (lineNumberInt == null) return;
+-  const $aceOuter = $('iframe[name="ace_outer"]');
+   const getCurrentTargetOffset = () => {
+-    const $inner = $aceOuter.contents().find('iframe').contents().find('#innerdocbody');
+-    const line = $inner.find(`div:nth-child(${lineNumberInt})`);
+-    if (line.length === 0) return null;
+-    return line.offset().top;
++    const node = $('#innerdocbody').children()[lineNumberInt - 1];
++    return node ? node.offsetTop : null;
+   };
+
+   // Settle window: keep correcting the scroll position while late content (images,
+@@ -440,15 +423,7 @@
+   intervalId = window.setInterval(focusUntilStable, settleInterval);
+   // Stop fighting the user: any deliberate scroll, tap, click, or keystroke cancels the
+   // reapply loop so late layout corrections do not steal focus once the user takes over.
+-  // Listen on both the ace_outer and ace_inner documents in capture phase so we see the
+-  // user's intent even if inner handlers stopPropagation().
+-  const outerDoc = ($aceOuter.contents()[0] as any) as Document | undefined;
+-  const innerIframe = $aceOuter.contents().find('iframe')[0] as HTMLIFrameElement | undefined;
+-  const innerDoc = innerIframe?.contentDocument;
+-  for (const doc of [outerDoc, innerDoc]) {
+-    if (!doc) continue;
+-    docs.push(doc);
+-    for (const name of userEventNames) doc.addEventListener(name, stop, true);
+-  }
++  docs.push(document);
++  for (const name of userEventNames) document.addEventListener(name, stop, true);
+   // End of setSelection / set Y position of editor
+ };
+--- a/src/static/js/pad_editbar.ts
++++ b/src/static/js/pad_editbar.ts
+@@ -212,7 +212,7 @@
+     $('select').niceSelect();
+
+     // When editor is scrolled, we add a class to style the editbar differently
+-    $('iframe[name="ace_outer"]').contents().on('scroll', (ev) => {
++    $('.dopame-ace-scroll').on('scroll', (ev) => {
+       $('#editbar').toggleClass('editor-scrolled', $(ev.currentTarget).scrollTop() > 2);
+     });
+   }
+@@ -526,14 +526,11 @@
+     });
+
+     this.registerCommand('showTimeSlider', () => {
+-      // Issue #7659: enter history in-place rather than navigating away. The
+-      // PadModeController owns the iframe lifecycle, banner, and URL hash.
+-      try {
+-        require('./pad_mode').padMode.enterHistory();
+-      } catch (_e) {
+-        // Fallback for the unlikely case the controller failed to load.
+-        document.location = `${document.location.pathname}/timeslider`;
+-      }
++      // The upstream standalone viewer works without an inline iframe.
++      const history = new URL(window.location.href);
++      history.pathname = `${history.pathname.replace(/\/$/, '')}/timeslider`;
++      history.hash = '';
++      document.location.href = history.href;
+     });
+
+     const aceAttributeCommand = (cmd, ace) => {
+--- a/src/static/js/pad.ts
++++ b/src/static/js/pad.ts
+@@ -42,7 +42,6 @@
+ const padconnectionstatus = require('./pad_connectionstatus').padconnectionstatus;
+ const padcookie = require('./pad_cookie').padcookie;
+ const padeditbar = require('./pad_editbar').padeditbar;
+-const padMode = require('./pad_mode').padMode;
+ const padeditor = require('./pad_editor').padeditor;
+ const padimpexp = require('./pad_impexp').padimpexp;
+ const padmodals = require('./pad_modals').padmodals;
+@@ -794,7 +793,6 @@
+       $('#colorpicker').farbtastic({callback: '#mycolorpickerpreview', width: 220});
+       $('#readonlyinput').on('click', () => { padeditbar.setEmbedLinks(); });
+       padcookie.init();
+-      padMode.init();
+       await handshake();
+       this._afterHandshake();
+     })());
+--- a/src/static/js/caretPosition.ts
++++ b/src/static/js/caretPosition.ts
+@@ -30,7 +30,7 @@
+ // The caret node is usually a text node, so climb to an element first.
+ const getBodyOf = (node: Node) => {
+   const element = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+-  return element ? element.closest('body') : null;
++  return element ? element.closest('#innerdocbody') : null;
+ };
+
+ const createSelectionRange = (range: Range) => {
+--- a/src/static/js/scroll.ts
++++ b/src/static/js/scroll.ts
+@@ -3,30 +3,15 @@
+
+
+ class Scroll {
+-  private readonly outerWin: HTMLIFrameElement;
+-  private readonly doc: Document;
+-  private rootDocument: Document;
++  private readonly viewport: HTMLElement;
+   private scrollSettings: any;
+
+-  constructor(outerWin: HTMLIFrameElement) {
++  constructor(viewport: HTMLElement) {
+     // @ts-ignore
+     this.scrollSettings = window.clientVars.scrollWhenFocusLineIsOutOfViewport;
+-
+-    // DOM reference
+-    this.outerWin = outerWin;
+-    this.doc = this.outerWin.contentDocument!;
+-    this.rootDocument = document;
++    this.viewport = viewport;
+   }
+
+-  // `outerWin` is the ace_outer *iframe element*, not a window — this module is
+-  // bundled into the pad's top-level window and ace2_inner.ts hands us the
+-  // element. Scrolling therefore has to go through its contentWindow: calling
+-  // scrollTo()/scrollBy() on the element itself silently does nothing, because
+-  // an iframe element has no scrollable box of its own.
+-  _getOuterWin(): Window | null {
+-    return this.outerWin.contentWindow;
+-  };
+-
+   scrollWhenCaretIsInTheLastLineOfViewportWhenNecessary(rep: RepModel, isScrollableEvent: boolean, innerHeight: number) {
+     // are we placing the caret on the line at the bottom of viewport?
+     // And if so, do we need to scroll the editor, as defined on the settings.json?
+@@ -61,15 +46,9 @@
+     }
+   }
+
+-  // The editor document, i.e. the document of the ace_inner iframe nested
+-  // inside ace_outer. This module runs in the pad's top-level window, so every
+-  // caret measurement has to be made against this document rather than the
+-  // ambient one. Resolved on demand because browsers (Firefox in particular)
+-  // may replace an iframe's document after load.
+-  _getInnerDoc(): Document | null {
+-    const innerFrame = this.doc.getElementsByName('ace_inner')[0] as HTMLIFrameElement | undefined;
+-    return innerFrame ? innerFrame.contentDocument : null;
+-  };
++  _getInnerDoc(): Document {
++    return this.viewport.ownerDocument;
++  }
+
+   _isCaretAtTheBottomOfViewport(rep: RepModel) {
+     const innerDoc = this._getInnerDoc();
+@@ -119,50 +98,12 @@
+   };
+
+   _getViewPortTopBottom() {
+-    const theTop = this.getScrollY();
+-    const doc = this.doc;
+-    const height = doc.documentElement.clientHeight; // includes padding
+-
+-    // we have to get the exactly height of the viewport.
+-    // So it has to subtract all the values which changes
+-    // the viewport height (E.g. padding, position top)
+-    const viewportExtraSpacesAndPosition =
+-      this._getEditorPositionTop() + this._getPaddingTopAddedWhenPageViewIsEnable();
+-    return {
+-      top: theTop,
+-      bottom: (theTop + height - viewportExtraSpacesAndPosition),
+-    };
+-  };
+-
+-  _getEditorPositionTop() {
+-    const editor = document.getElementsByTagName('iframe');
+-    const editorPositionTop = editor[0].offsetTop;
+-    return editorPositionTop;
+-  };
+-
+-  _getPaddingTopAddedWhenPageViewIsEnable() {
+-    const aceOuter = this.rootDocument.getElementsByName('ace_outer');
+-    const aceOuterPaddingTop = parseInt($(aceOuter).css('padding-top'));
+-    return aceOuterPaddingTop;
++    const rect = this.viewport.getBoundingClientRect();
++    return {top: rect.top, bottom: rect.bottom};
+   };
+
+   _getScrollXY() {
+-    const win = this._getOuterWin();
+-    const odoc = this.doc;
+-    if (win && typeof (win.pageYOffset) === 'number') {
+-      return {
+-        x: win.pageXOffset,
+-        y: win.pageYOffset,
+-      };
+-    }
+-    const docel = odoc.documentElement;
+-    if (docel && typeof (docel.scrollTop) === 'number') {
+-      return {
+-        x: docel.scrollLeft,
+-        y: docel.scrollTop,
+-      };
+-    }
+-    return {x: 0, y: 0};
++    return {x: this.viewport.scrollLeft, y: this.viewport.scrollTop};
+   };
+
+   getScrollX() {
+@@ -182,8 +123,7 @@
+   };
+
+   setScrollXY(x: number, y: number) {
+-    const win = this._getOuterWin();
+-    if (win) win.scrollTo(x, y);
++    this.viewport.scrollTo(x, y);
+   };
+
+   _isCaretAtTheTopOfViewport(rep: RepModel) {
+@@ -258,23 +198,13 @@
+   };
+
+   _scrollYPageWithoutAnimation(pixelsToScroll: number) {
+-    const win = this._getOuterWin();
+-    if (win) win.scrollBy(0, pixelsToScroll);
++    this.viewport.scrollBy(0, pixelsToScroll);
+   };
+
+   _scrollYPageWithAnimation(pixelsToScroll: number, durationOfAnimationToShowFocusline: number) {
+-      const outerDocBody = this.doc.getElementById('outerdocbody');
+-
+-      // it works on later versions of Chrome
+-      const $outerDocBody = $(outerDocBody!);
+-      this._triggerScrollWithAnimation(
+-        $outerDocBody, pixelsToScroll, durationOfAnimationToShowFocusline);
+-
+-      // it works on Firefox and earlier versions of Chrome
+-      const $outerDocBodyParent = $outerDocBody.parent();
+-      this._triggerScrollWithAnimation(
+-        $outerDocBodyParent, pixelsToScroll, durationOfAnimationToShowFocusline);
+-    };
++    this._triggerScrollWithAnimation(
++        $(this.viewport), pixelsToScroll, durationOfAnimationToShowFocusline);
++  };
+
+   _triggerScrollWithAnimation($elem:any, pixelsToScroll: number, durationOfAnimationToShowFocusline: number) {
+       // clear the queue of animation
+@@ -310,11 +240,7 @@
+       } else if (caretIsBelowOfViewport) {
+         // setTimeout is required here as line might not be fully rendered onto the pad
+         setTimeout(() => {
+-          const outer = this._getOuterWin();
+-          // scroll to the very end of the pad outer. The inner frame is as tall
+-          // as the whole document, so its scrollHeight is the end of the pad;
+-          // scrollTo() clamps to the outer frame's maximum scroll offset.
+-          if (outer) outer.scrollTo(0, innerDoc.documentElement.scrollHeight);
++          this.viewport.scrollBy(0, -distanceOfBottomOfViewport);
+         }, 150);
+         // if the above setTimeout and functionality is removed then hitting an enter
+         // key while on the last line wont be an optimal user experience
+@@ -334,12 +260,10 @@
+   };
+
+   _getLineEntryTopBottom(entry: RepNode, destObj?: Position) {
+-    const dom = entry.lineNode;
+-    const top = dom.offsetTop;
+-    const height = dom.offsetHeight;
++    const {top, bottom} = entry.lineNode.getBoundingClientRect();
+     const obj = (destObj || {}) as Position;
+     obj.top = top;
+-    obj.bottom = (top + height);
++    obj.bottom = bottom;
+     return obj;
+   };
+
+--- a/src/static/css/iframe_editor.css
++++ b/src/static/css/iframe_editor.css
+@@ -4,19 +4,30 @@
+
+ @import url('./lists_and_indents.css');
+
+-html.outer-editor, html.inner-editor {
+-  background-color: transparent !important;
++.dopame-ace-scroll {
++  position: relative;
++  flex: 1 1 0;
++  min-width: 0;
++  overflow: auto;
+ }
+-#outerdocbody {
++.dopame-ace-scroll #outerdocbody {
+   display: flex;
+   flex-direction: row;
+   justify-content: center;
+-  min-height: 100vh; /* take at least full height */
++  min-height: 100%;
+ }
+-#outerdocbody iframe {
+-  flex: 1 auto;
+-  display: flex;
+-  width: 100%;
++.dopame-ace-scroll #innerdocbody {
++  box-sizing: border-box;
++  flex: 1 1 auto;
++  min-width: 0;
++}
++.dopame-ace-hint {
++  position: absolute;
++  width: 1px;
++  height: 1px;
++  clip-path: inset(50%);
++  overflow: hidden;
++  white-space: nowrap;
+ }
+ #outerdocbody #sidediv {
+   order: -1; /* display it on the first row positionning, i.e. on the left */
+@@ -41,7 +52,7 @@
+    * Make the contenteditable area at least as big as the screen so that mobile
+    * users can tap anywhere to bring up their device's keyboard.
+    */
+-  min-height: 100vh;
++  min-height: 100%;
+ }
+
+ #innerdocbody, #sidediv {
+@@ -83,7 +94,7 @@
+ /* -- BROWSER SUPPORT -- */
+ /* --------------------- */
+
+-body.mozilla, body.safari {
++#innerdocbody.mozilla, #innerdocbody.safari {
+   display: table-cell; /* cause "body" area (e.g. where clicks are heard) to grow horizontally with text */
+ }
+ .safari div {

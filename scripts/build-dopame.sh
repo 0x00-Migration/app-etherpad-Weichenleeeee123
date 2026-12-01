@@ -36,4 +36,5 @@ test -f .acde/backend/acde-listen.js
 test -f .acde/backend/vendor/etherpad/src/templates/pad.html
 test -f .acde/backend/vendor/etherpad/LICENSE
 test -e .acde/backend/vendor/etherpad/node_modules/ep_etherpad-lite/package.json
+acdev check .acde --platform linux
 printf 'Assembled Etherpad package: %s/.acde\n' "$repo"
