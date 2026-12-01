@@ -74,3 +74,27 @@ ETHERPAD_PROBE_ENGINE=bun PLAYWRIGHT_MODULE=/path/to/playwright-core \
 This checks isolated two-window editing and remote formatting, HTML and plain
 text export responses, chat delivery, pad reopen and the history route. It
 does **not** check actual history playback or the Dopame runtime.
+
+## Packaged backend checkpoint
+
+`bun run build [verified cached .deb]` verifies and stages the official Linux
+x86_64 release under `.acde/backend/vendor` after acdev has assembled the app.
+The packaged app does not contact GitHub or install dependencies at runtime.
+CI archives the resulting tree rather than uploading its files individually
+because Etherpad relies on relative package links and executable permissions.
+
+The worker requires Bun and an absolute `ACDE_APP_DATA`. It prepares a
+versioned runtime cache there and writes settings and the RustyDB pad store
+under that directory. Update checking and the plugin catalog are disabled.
+The optional upstream pnpm version check is skipped; it is not needed by the
+pinned production app.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
+  ./scripts/probe-packaged.sh "$PWD/scripts/probe-upstream-browser.cjs"
+```
+
+This runs the **built** worker from a clean working directory and limited
+PATH. It checks package routes, private storage and, with the Chromium
+control, that document text remains after worker restart. It does not test
+the app's Unix socket bridge or shell.

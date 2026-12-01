@@ -1,0 +1,44 @@
+--- a/src/static/js/pluginfw/plugins.ts
++++ b/src/static/js/pluginfw/plugins.ts
+@@ -5,7 +5,6 @@
+ const hooks = require('./hooks');
+ const log4js = require('log4js');
+ const path = require('path');
+-const runCmd = require('../../../node/utils/run_cmd');
+ const tsort = require('./tsort');
+ const pluginUtils = require('./shared');
+ const defs = require('./plugin_defs');
+@@ -15,30 +14,9 @@
+
+ const logger = log4js.getLogger('plugins');
+
+-// Log the version of pnpm at startup. pnpm is only used for dev workflows
+-// and plugin migration; it isn't required at runtime (admin-UI plugin
+-// installs go through live-plugin-manager directly), so a missing pnpm
+-// is expected on hardened/packaged installs and shouldn't produce an
+-// ERROR in the logs.
+-//
+-// pnpm_config_pm_on_fail=ignore keeps this informational probe from failing
+-// when the installed pnpm differs from package.json's "packageManager" pin:
+-// by default pnpm would try to download the pinned version, which throws in
+-// air-gapped/firewalled installs (ether/etherpad#7911). We only want to read
+-// the local version here, never to self-provision a different one.
+-(async () => {
+-  try {
+-    const version = await runCmd(['pnpm', '--version'],
+-        {stdio: [null, 'string'], env: {...process.env, pnpm_config_pm_on_fail: 'ignore'}});
+-    logger.info(`pnpm --version: ${version}`);
+-  } catch (err) {
+-    if ((err as any).code === 'ENOENT') {
+-      logger.debug('pnpm not found on PATH (only needed for dev workflows)');
+-    } else {
+-      logger.warn(`Failed to get pnpm version: ${err.stack || err}`);
+-    }
+-  }
+-})();
++// Dopame ships a pinned, already installed release and has no runtime package
++// manager. Skip the informational pnpm child-process probe: on Bun, failure
++// to spawn it also rejects an unobserved async stdout iterator.
+
+ exports.prefix = 'ep_';
+
