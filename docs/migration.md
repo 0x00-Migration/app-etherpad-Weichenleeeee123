@@ -210,3 +210,13 @@ WSL2 proved this component could start there ahead of the native format
 retest; it did not establish the contest runtime's constraints. Switching
 to precomputed bundles would also affect dynamically rendered bootstrap
 code and the Bun bridge, so that remains a separately verified change.
+
+## Readiness on an upstream startup failure
+
+Etherpad can install its own health route, then catch a failure in a later
+startup hook and return without a listening upstream server. The Dopame
+launcher does not use that partial state as its readiness signal. With a
+built package, `./scripts/probe-boot-failure.sh` injects a failure in a
+disposable copy, then verifies the app signal stays failed and the home
+request returns a readable HTTP 503. Normal package startup is checked
+separately.

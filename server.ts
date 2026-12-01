@@ -70,7 +70,12 @@ async function boot() {
   const server = require(join(app, 'src/node/server.ts'));
   if (typeof server.start !== 'function' || typeof server.stop !== 'function')
     throw new Error('The bundled Etherpad boot interface changed');
-  await server.start();
+  const httpServer = await server.start();
+  // Upstream can record a fatal startup error and return from start() after
+  // installing only the early /health hook. Never advertise that as ready.
+  if (!httpServer?.listening || process.exitCode) {
+    throw new Error('Etherpad did not finish starting its HTTP server');
+  }
   return server;
 }
 
