@@ -20,7 +20,16 @@ printf '%s  %s\n' "$sha" "$archive" | sha256sum --check -
 cd "$repo"
 acdev check --platform linux
 acdev build
-dpkg-deb -x "$archive" "$stage"
+# The pinned release's ar member contains the same tar payload dpkg unpacks.
+# Support standard Linux tooling even on a non-Debian build host.
+if command -v ar >/dev/null; then
+  ar p "$archive" data.tar.gz | tar --no-same-owner -xzpf - -C "$stage"
+elif command -v dpkg-deb >/dev/null; then
+  dpkg-deb -x "$archive" "$stage"
+else
+  echo 'Install GNU binutils (ar) and tar, or dpkg-deb, to unpack Etherpad.' >&2
+  exit 1
+fi
 test -f "$stage/opt/etherpad/src/node/server.ts"
 test -d "$stage/opt/etherpad/src/static"
 for patch in "$repo"/patches/*.patch; do
@@ -30,7 +39,7 @@ mkdir -p .acde/backend/vendor
 test ! -e .acde/backend/vendor/etherpad
 # The contest's 0.1.3 does not include backend.files. Its package maps the
 # existing backend/ tree to the app's backend assets, so stage into that tree.
-cp -a "$stage/opt/etherpad" .acde/backend/vendor/etherpad
+mv -- "$stage/opt/etherpad" .acde/backend/vendor/etherpad
 mkdir -m 700 "$stage/precompile-work"
 bun "$repo/scripts/precompile-etherpad.ts" "$repo/.acde/backend" "$stage/precompile-work"
 test -f .acde/backend/server.js

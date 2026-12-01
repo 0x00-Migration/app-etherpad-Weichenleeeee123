@@ -58,7 +58,15 @@ export PORT="$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0
 origin="http://127.0.0.1:$PORT"
 bun "$scratch/package/backend/server.js" > "$scratch/failure.log" 2>&1 &
 worker=$!
-trap 'kill -TERM "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EXIT
+succeeded=0
+cleanup() {
+  kill -TERM "$worker" 2>/dev/null || true
+  wait "$worker" 2>/dev/null || true
+  if [[ $succeeded = 1 && ${KEEP_ETHERPAD_PROBE_DATA:-0} != 1 ]]; then
+    rm -rf -- "$scratch/package" "$scratch/data" # Only our deliberately damaged fixture.
+  fi
+}
+trap cleanup EXIT
 echo "Boot failure diagnostics: $scratch"
 status=
 for _ in $(seq 1 160); do
@@ -73,3 +81,5 @@ response=$(curl -sS --max-time 5 -w '\n%{http_code}' "$origin/")
 grep -q 'Etherpad could not start' <<< "$response"
 [[ "${response##*$'\n'}" = 503 ]]
 printf 'BOOT_FAILURE_PASS (%s): startup failure never reported ready; returned a readable 503.\n' "$mode"
+
+succeeded=1

@@ -9,6 +9,7 @@ export ACDE_APP_DATA="$scratch/data"
 export PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 origin="http://127.0.0.1:$PORT"
 worker=
+succeeded=0
 echo "Packaged probe files: $scratch"
 stop() {
   if [[ $worker ]]; then
@@ -17,7 +18,13 @@ stop() {
     worker=
   fi
 }
-trap stop EXIT
+cleanup() {
+  stop
+  if [[ $succeeded = 1 && ${KEEP_ETHERPAD_PROBE_DATA:-0} != 1 ]]; then
+    rm -rf -- "$scratch/data" # Only this test's disposable private runtime cache.
+  fi
+}
+trap cleanup EXIT
 
 start() {
   # Use an isolated CWD and a system-only PATH like the installed worker.
@@ -64,3 +71,5 @@ test "$(stat --format='%a' "$ACDE_APP_DATA/settings.generated.json")" = 600
 test "$(stat --format='%a' "$ACDE_APP_DATA")" = 700
 find "$ACDE_APP_DATA" -maxdepth 1 -name 'pads.rusty.db*' -print | grep -q .
 printf 'PACKED_HTTP_CONTROL_PASS: package index, pad, health and private storage.\n'
+
+succeeded=1
