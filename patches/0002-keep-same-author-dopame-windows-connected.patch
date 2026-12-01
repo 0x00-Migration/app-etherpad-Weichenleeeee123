@@ -1,0 +1,37 @@
+--- a/src/node/handler/PadMessageHandler.ts
++++ b/src/node/handler/PadMessageHandler.ts
+@@ -1356,30 +1356,11 @@
+
+   const {session: {user} = {}} = credentialRequest(socket);
+
+-  // The duplicate-author kick exists because cookie-derived authorIDs are
+-  // per-browser, so "same authorID, same pad" historically meant "stale tab in
+-  // the same browser" — see #7656. Authenticated sessions (req.session.user
+-  // set, e.g. via basic auth, SSO, or a getAuthorId plugin hook) carry a
+-  // stable identity across windows and devices, so concurrent same-author
+-  // sessions are legitimate and must not be kicked.
++  // Dopame windows share a cookie partition. A same-author socket is another
++  // live view of this app-private pad, not evidence of a stale browser tab.
++  // Keep both sockets in the room, like upstream already does for authenticated
++  // authors. The existing join authorization above still gates every socket.
+   const roomSockets = _getRoomSockets(pad.id);
+-  if (user == null && !sessionInfo.embed) {
+-    for (const otherSocket of roomSockets) {
+-      // The user shouldn't have joined the room yet, but check anyway just in case.
+-      if (otherSocket.id === socket.id) continue;
+-      const sinfo = sessioninfos[otherSocket.id];
+-      // Embedded sessions (issue #7659 — in-place history iframe) share
+-      // the parent's author by design, so they neither kick same-author
+-      // sockets nor get kicked by them. Only non-embedded same-author
+-      // duplicates (real stale tabs) hit the kick path.
+-      if (sinfo && sinfo.author === sessionInfo.author && !sinfo.embed) {
+-        // fix user's counter, works on page refresh or if user closes browser window and then rejoins
+-        sessioninfos[otherSocket.id] = {};
+-        otherSocket.leave(ctx.padId);
+-        otherSocket.emit('message', {disconnect: 'userdup'});
+-      }
+-    }
+-  }
+
+   /* eslint-disable prefer-template -- it doesn't support breaking across multiple lines */
+   accessLogger.info(`[${pad.head > 0 ? 'ENTER' : 'CREATE'}]` +

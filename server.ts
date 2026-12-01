@@ -9,7 +9,7 @@ import { registerEtherpadBridge } from './src/backend/etherpad-bun-bridge';
 
 const version = '3.3.22';
 // Bump when the installed release or downstream patches change.
-const cacheVersion = version + '-1-dopame1';
+const cacheVersion = version + '-1-dopame2';
 const dataEnv = process.env.ACDE_APP_DATA;
 if (!dataEnv || !isAbsolute(dataEnv)) throw new Error('A private absolute ACDE_APP_DATA path is required');
 if (!process.versions.bun) throw new Error('This Etherpad port requires Bun');

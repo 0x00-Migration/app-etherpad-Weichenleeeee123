@@ -98,3 +98,13 @@ This runs the **built** worker from a clean working directory and limited
 PATH. It checks package routes, private storage and, with the Chromium
 control, that document text remains after worker restart. It does not test
 the app's Unix socket bridge or shell.
+
+## Shared-cookie windows
+
+Dopame windows of the same app share cookies. Stock Etherpad interprets a
+second anonymous tab sharing the author's cookie as a stale tab and disconnects
+the first socket. The downstream package keeps both authorized sockets in
+the pad room, preserving a shared author and independent live connections.
+`scripts/probe-shared-cookie.cjs` verifies the same HttpOnly author cookie,
+the same author identity, and editing in both directions against a disposable
+loopback worker.
