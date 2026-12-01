@@ -30,52 +30,64 @@ process.env.NODE_ENV = 'production';
 const listener = await startListener(port);
 const globals = globalThis as unknown as Record<symbol, typeof listener | undefined>;
 globals[earlyListener] = listener;
-await mkdir(parent, { recursive: true, mode: 0o700 });
-if (!existsSync(marker)) {
-  const candidate = join(parent, '.etherpad-preparing-' + randomUUID());
-  const packageVersion = JSON.parse(await readFile(join(vendor, 'src/package.json'), 'utf8')).version;
-  if (packageVersion !== version) throw new Error('Bundled Etherpad version does not match');
-  try {
-    await cp(vendor, candidate, { recursive: true, verbatimSymlinks: true });
-    await mkdir(join(candidate, 'var'), { recursive: true });
-    await writeFile(join(candidate, 'var/installed_plugins.json'), '{"plugins":[]}\n', { flag: 'wx' });
-    await writeFile(join(candidate, '.dopame-extracted'), cacheVersion + '\n', { flag: 'wx' });
-    try { await rename(candidate, app); }
-    catch (err) { if (!existsSync(marker)) throw err; } // Another starter may have won.
-  } finally {
-    await rm(candidate, { recursive: true, force: true });
+async function boot() {
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  if (!existsSync(marker)) {
+    const candidate = join(parent, '.etherpad-preparing-' + randomUUID());
+    const packageVersion = JSON.parse(await readFile(join(vendor, 'src/package.json'), 'utf8')).version;
+    if (packageVersion !== version) throw new Error('Bundled Etherpad version does not match');
+    try {
+      await cp(vendor, candidate, { recursive: true, verbatimSymlinks: true });
+      await mkdir(join(candidate, 'var'), { recursive: true });
+      await writeFile(join(candidate, 'var/installed_plugins.json'), '{"plugins":[]}\n', { flag: 'wx' });
+      await writeFile(join(candidate, '.dopame-extracted'), cacheVersion + '\n', { flag: 'wx' });
+      try { await rename(candidate, app); }
+      catch (err) { if (!existsSync(marker)) throw err; } // Another starter may have won.
+    } finally {
+      await rm(candidate, { recursive: true, force: true });
+    }
   }
+  const db = join(dataEnv, 'pads.rusty.db');
+  await writeFile(runtimeSettings, JSON.stringify({
+    ip: '127.0.0.1', port, dbType: 'rustydb', dbSettings: { filename: db },
+    requireAuthentication: false, requireAuthorization: false,
+    trustProxy: false, minify: false, skinName: 'colibris', suppressErrorsInPadText: true,
+    privacy: { updateCheck: false, pluginCatalog: false },
+    updates: { tier: 'off' },
+  }), { mode: 0o600 });
+  process.env.ETHERPAD_DIR = app;
+  process.env.ETHERPAD_PRODUCTION = 'true';
+  process.env.ETHERPAD_VERSION_STRING = version;
+  process.argv.push('--settings', runtimeSettings);
+  process.chdir(app);
+  const virtual = join(app, 'node_modules/.pnpm');
+  const compiler = readdirSync(virtual).filter(s => s.startsWith('esbuild@')).sort()
+    .map(s => resolve(virtual, s, compilerSuffix)).find(existsSync);
+  if (!compiler) throw new Error('Bundled Etherpad compiler is absent');
+  const require: NodeJS.Require = createRequire(import.meta.url);
+  const { transformSync } = require(realpathSync(compiler));
+  registerEtherpadBridge(app, transformSync);
+  const server = require(join(app, 'src/node/server.ts'));
+  if (typeof server.start !== 'function' || typeof server.stop !== 'function')
+    throw new Error('The bundled Etherpad boot interface changed');
+  await server.start();
+  return server;
 }
-const db = join(dataEnv, 'pads.rusty.db');
-await writeFile(runtimeSettings, JSON.stringify({
-  ip: '127.0.0.1', port, dbType: 'rustydb', dbSettings: { filename: db },
-  requireAuthentication: false, requireAuthorization: false,
-  trustProxy: false, minify: false, skinName: 'colibris', suppressErrorsInPadText: true,
-  privacy: { updateCheck: false, pluginCatalog: false },
-  updates: { tier: 'off' },
-}), { mode: 0o600 });
-process.env.ETHERPAD_DIR = app;
-process.env.ETHERPAD_PRODUCTION = 'true';
-process.env.ETHERPAD_VERSION_STRING = version;
-process.argv.push('--settings', runtimeSettings);
-process.chdir(app);
-const virtual = join(app, 'node_modules/.pnpm');
-const compiler = readdirSync(virtual).filter(s => s.startsWith('esbuild@')).sort()
-  .map(s => resolve(virtual, s, compilerSuffix)).find(existsSync);
-if (!compiler) throw new Error('Bundled Etherpad compiler is absent');
-const require: NodeJS.Require = createRequire(import.meta.url);
-const { transformSync } = require(realpathSync(compiler));
-registerEtherpadBridge(app, transformSync);
-const server = require(join(app, 'src/node/server.ts'));
-if (typeof server.start !== 'function' || typeof server.stop !== 'function')
-  throw new Error('The bundled Etherpad boot interface changed');
-await server.start();
-listener.markReady();
-delete globals[earlyListener];
-for (const signal of ['SIGTERM', 'SIGINT']) {
-  process.once(signal, async () => {
-    try { await server.stop(); }
-    catch (err) { console.error('Etherpad shutdown failed:', err); process.exitCode = 1; }
-    process.exit(process.exitCode ?? 0);
-  });
+
+try {
+  const server = await boot();
+  listener.markReady();
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.once(signal, async () => {
+      try { await server.stop(); }
+      catch (err) { console.error('Etherpad shutdown failed:', err); process.exitCode = 1; }
+      process.exit(process.exitCode ?? 0);
+    });
+  }
+} catch (error) {
+  console.error('Etherpad startup failed:', error);
+  process.exitCode = 1;
+  listener.markFailed();
+} finally {
+  delete globals[earlyListener];
 }

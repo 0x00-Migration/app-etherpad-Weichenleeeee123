@@ -136,24 +136,30 @@ this verification.
 ## Cold-start handover
 
 The first run copies the pinned runtime tree into private app storage. On
-slower disks this can exceed the native shell's first-navigation timeout.
-The worker now binds the existing app listener before copying. On a cold
-navigation it returns a no-cache loading page, which polls a same-origin
-readiness path and opens a fresh URL (preserving the pad path and query)
-when the shell might otherwise reuse the loading document. Etherpad has then attached its
-Express and Socket.IO handlers to that **same** listener. It does not open
-a separate port or expose a proxy.
+slower disks this can exceed the native shell's first-connection timeout,
+so the worker binds the existing app listener before copying. In the
+native acdev Unix-socket mode it holds the initial HTTP document request
+for up to 40 seconds and hands that same request to Etherpad after Express
+and Socket.IO attach. It does not return a document that reloads the app:
+on acdev 0.1.3 that reload can restart the worker and repeat the initial
+navigation indefinitely. Other native modes are not asserted by this
+probe. The native renderer may have its own shorter read timeout.
 
-To repeat the isolated browser control from a newly built package:
+In the isolated browser mode, the worker still returns a no-cache loading
+page that polls a same-origin readiness route and opens a fresh URL when
+ready. Neither path opens a separate port or exposes a proxy.
 
 ```bash
-PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \\
+bun test src/backend/startup-listener.test.ts
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
   ./scripts/probe-cold-browser.cjs
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
+  ETHERPAD_NATIVE_MODE_CONTROL=1 ./scripts/probe-cold-browser.cjs
 ```
 
-The test requires an initial loading document before the app is ready, then
-waits for the document to reload itself and edits a real pad. This is a
-browser control; use a new private data directory in the native shell to
-repeat the cold-start check there. On WSL, extracting the package onto the
-Linux filesystem instead of a mounted Windows directory can also reduce
-first-run copy time.
+The raw HTTP test holds an original request for more than 10 seconds and
+checks bounded timeout and explicit startup failure. The second browser
+control selects the native request-handling branch, but still uses Chromium
+on loopback. It confirms one document navigation, not actual acdev
+startup. On WSL, extracting the package onto the Linux filesystem instead
+of a mounted Windows directory can also reduce first-run copy time.

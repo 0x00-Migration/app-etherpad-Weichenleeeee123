@@ -18,6 +18,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
   const {port} = portPicker.address();
   await new Promise((done) => portPicker.close(done));
   const origin = `http://127.0.0.1:${port}`;
+  const nativeControl = process.env.ETHERPAD_NATIVE_MODE_CONTROL === '1';
   const bundle = resolve(process.env.ETHERPAD_PACKAGE_DIR || '.acde', 'backend/server.js');
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_BIN || undefined,
@@ -30,7 +31,10 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     const page = await browser.newPage();
     const fd = openSync(join(scratch, 'startup.log'), 'wx', 0o600);
     worker = spawn(process.env.BUN_BIN || 'bun', [bundle], {
-      env: {...process.env, ACDE_APP_DATA: data, PORT: String(port)},
+      env: {
+        ...process.env, ACDE_APP_DATA: data, PORT: String(port),
+        ...(nativeControl ? {ACDE_APP_SOCKETS: join(scratch, 'mode-only')} : {}),
+      },
       cwd: scratch, stdio: ['ignore', fd, fd],
     });
     exited = new Promise((done) => worker.once('close', done));
@@ -43,22 +47,36 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
       catch { await new Promise((done) => setTimeout(done, 30)); }
     }
     assert.equal(early?.status, 503, 'worker must listen before Etherpad itself is ready');
-    const response = await page.goto(origin + '/?keep=sample#original-path', {waitUntil: 'domcontentloaded'});
+    let documentRequests = 0;
+    page.on('request', (request) => {
+      if (request.isNavigationRequest()) documentRequests++;
+    });
+    const response = await page.goto(origin + '/?keep=sample#original-path',
+      {waitUntil: 'domcontentloaded', timeout: 50000});
     assert.equal(response.status(), 200);
-    assert.equal(response.headers()['cache-control'], 'no-store');
     const loading = page.getByRole('heading', {name: 'Starting Etherpad'});
-    await loading.waitFor({timeout: 2000});
-    const startupMs = Date.now() - start;
-    assert(startupMs < 5000, 'the loading page must beat the runtime navigation timeout');
+    let startupMs;
+    if (nativeControl) {
+      assert.equal(await loading.count(), 0, 'do not deliver a reload-page in native mode');
+    } else {
+      assert.equal(response.headers()['cache-control'], 'no-store');
+      await loading.waitFor({timeout: 2000});
+      startupMs = Date.now() - start;
+      assert(startupMs < 5000, 'the loading page must beat the runtime navigation timeout');
+    }
 
-    // The page itself, not this test, reloads after same-origin readiness.
     await page.locator('#padname').waitFor({timeout: 90000});
     const readyUrl = new URL(page.url());
     assert.equal(readyUrl.origin, origin);
     assert.equal(readyUrl.pathname, '/');
     assert.equal(readyUrl.searchParams.get('keep'), 'sample');
     assert.equal(readyUrl.hash, '#original-path');
-    assert.match(readyUrl.searchParams.get('__etherpad_start') || '', /^\d+$/);
+    if (nativeControl) {
+      assert.equal(readyUrl.searchParams.has('__etherpad_start'), false);
+      assert.equal(documentRequests, 1, 'same native navigation reaches real Etherpad');
+    } else {
+      assert.match(readyUrl.searchParams.get('__etherpad_start') || '', /^\d+$/);
+    }
     assert.equal((await page.request.get(origin + '/__dopame_ready')).status(), 204);
     await page.locator('#padname').fill('cold-start-control');
     await page.locator('#go2Name button[type=submit]').click();
@@ -68,7 +86,9 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     await page.keyboard.press('Control+a');
     await page.keyboard.insertText('Cold handover edit');
     await editor.getByText('Cold handover edit', {exact: true}).waitFor({timeout: 10000});
-    console.log(`COLD_BROWSER_CONTROL_PASS: loading page at ${startupMs} ms, automatic handover to the actual pad and editor.`);
+    console.log(nativeControl
+      ? 'NATIVE_MODE_BROWSER_CONTROL_PASS: one document navigation, real Etherpad and editor, no reload.'
+      : `COLD_BROWSER_CONTROL_PASS: loading page at ${startupMs} ms, automatic handover to the actual pad and editor.`);
   } finally {
     await browser.close();
     if (worker != null && worker.exitCode == null) {
