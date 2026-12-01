@@ -163,3 +163,50 @@ control selects the native request-handling branch, but still uses Chromium
 on loopback. It confirms one document navigation, not actual acdev
 startup. On WSL, extracting the package onto the Linux filesystem instead
 of a mounted Windows directory can also reduce first-run copy time.
+
+## Native keyboard formatting checkpoint
+
+WSL2 with real acdev 0.1.3 passed cold-open, keyboard typing and saved text
+with the native handover checkpoint. Its Ctrl+A correctly selected the pad
+text; Ctrl+B did not produce formatter markup. Native two-window formatting
+has not yet passed. The ordinary toolbar path continues to work in the
+packaged Chromium control.
+
+Upstream ACE renders bold as `<b>` and the HTML export represents it with
+`<strong>`. The initial failure is reproducible ahead of native retesting:
+the official acdev user-agent identifies neither Chrome, Safari nor Firefox,
+so ACE took a legacy `keypress` branch and used only the numeric `which`
+field. A Chromium control with that UA, a genuine text selection, and a
+modern Ctrl+B `keydown` (with `which=0`) was not consumed by ACE. The patch
+uses modern `keydown` for B, I and U in acde only. Ordinary web browser
+handling stays unchanged.
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \\
+  ./scripts/probe-packaged.sh "$PWD/scripts/probe-acde-format-browser.cjs"
+```
+
+The fixed control verifies consumed events, the same shared author in two
+real Chromium pages, formatting in both editors, and the formatted text in
+the server's actual HTML export. It does not simulate native window input.
+
+On the next authorized Linux acdev environment, use the official driver
+with the built package and the Dopame desktop to test two native windows:
+
+```sh
+ACDEV_DRIVER="$HOME/.acdev/current/lib/acdev/dist/driver/index.js" \\
+  bun ./scripts/probe-acdev-format.mjs /path/to/.acde
+```
+
+The probe requires distinct app windows and checks real Ctrl+B in both
+DOMs, formatted HTML export, and a reverse edit. It reports native event
+fields on a failure. Set `ETHERPAD_ACDEV_SESSION` to the PID of an existing
+dedicated test session only if you prefer to attach rather than launch a
+disposable headless desktop. The probe has not yet been exercised with the
+actual native runtime. Do not count the Chromium event control as that run.
+
+Bundled Linux x86-64 esbuild still compiles runtime material on-device.
+WSL2 proved this component could start there ahead of the native format
+retest; it did not establish the contest runtime's constraints. Switching
+to precomputed bundles would also affect dynamically rendered bootstrap
+code and the Bun bridge, so that remains a separately verified change.

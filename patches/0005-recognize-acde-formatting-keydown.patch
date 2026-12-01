@@ -1,0 +1,55 @@
+--- a/src/static/js/ace2_inner.ts
++++ b/src/static/js/ace2_inner.ts
+@@ -2707,6 +2707,18 @@
+     const isTypeForCmdKey = browser.safari || browser.chrome || browser.firefox
+       ? type === 'keydown' : type === 'keypress';
+
++    // Acde's UA does not carry Chrome, Safari, or Firefox tokens, so the
++    // legacy fallback above expects keypress and numeric 'which'. Handle
++    // these formatting shortcuts on the shell's modern keydown instead.
++    const isAcde = /\bacde\/\d/i.test(navigator.userAgent);
++    const isFormatKey = (letter) => {
++      if (!isAcde) return isTypeForCmdKey && String.fromCharCode(which).toLowerCase() === letter;
++      if (type !== 'keydown' || evt.altKey || evt.originalEvent.isComposing) return false;
++      const key = evt.key || evt.originalEvent.key;
++      return (key && key !== 'Unidentified' ? key : String.fromCharCode(which || keyCode))
++          .toLowerCase() === letter;
++    };
++
+     let stopped = false;
+
+     inCallStackIfNecessary('handleKeyEvent', function () {
+@@ -2897,27 +2909,27 @@
+           doUndoRedo('redo');
+           specialHandled = true;
+         }
+-        if (!specialHandled && isTypeForCmdKey &&
++        if (!specialHandled &&
+             // cmd-B (bold)
+-            (evt.metaKey || evt.ctrlKey) && String.fromCharCode(which).toLowerCase() === 'b' &&
++            (evt.metaKey || evt.ctrlKey) && isFormatKey('b') &&
+             padShortcutEnabled.cmdB) {
+           fastIncorp(13);
+           evt.preventDefault();
+           toggleAttributeOnSelection('bold');
+           specialHandled = true;
+         }
+-        if (!specialHandled && isTypeForCmdKey &&
++        if (!specialHandled &&
+             // cmd-I (italic)
+-            (evt.metaKey || evt.ctrlKey) && String.fromCharCode(which).toLowerCase() === 'i' &&
++            (evt.metaKey || evt.ctrlKey) && isFormatKey('i') &&
+             padShortcutEnabled.cmdI) {
+           fastIncorp(14);
+           evt.preventDefault();
+           toggleAttributeOnSelection('italic');
+           specialHandled = true;
+         }
+-        if (!specialHandled && isTypeForCmdKey &&
++        if (!specialHandled &&
+             // cmd-U (underline)
+-            (evt.metaKey || evt.ctrlKey) && String.fromCharCode(which).toLowerCase() === 'u' &&
++            (evt.metaKey || evt.ctrlKey) && isFormatKey('u') &&
+             padShortcutEnabled.cmdU) {
+           fastIncorp(15);
+           evt.preventDefault();
