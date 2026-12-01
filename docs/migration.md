@@ -33,3 +33,22 @@ reviewable; never add binary builds or live pad data to source control.
 Run `bun install --frozen-lockfile`, `acdev check --platform linux`, and
 `acdev build` for every review candidate. Record whether verification was
 in the contest runtime or a development browser; do not conflate them.
+
+## Baseline findings
+
+Run `scripts/probe-upstream.sh [verified cached .deb]` on Linux x86_64 with
+Node 24, Python 3, curl and dpkg-deb. This extracts the named upstream release
+asset in a fresh directory, validates its SHA-256 from the release, uses a
+loopback-only listener and isolated pad store, then verifies the health route
+and actual pad HTML. It leaves diagnostics in the printed temp directory.
+
+- The stock release serves its health route and a document on Node. This is a
+  browser-control baseline, not an app compatibility claim.
+- Bun 1.4.5 rejects the unmodified upstream entry: it combines ESM imports with
+  CommonJS `exports`. Preloading the upstream Node `tsx` hook did not fix it.
+- A separate package probe showed that acdev 0.1.3 accepts a manifest with
+  `backend.files` but did not copy a declared sample asset into its build.
+  Do not rely on that field until a package contains and loads the needed files.
+- This workspace denies creating the private Unix socket used by headless
+  acdev, even with a short writable runtime path. Build/check results do not
+  establish that the app launches on Dopame.
