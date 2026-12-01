@@ -2,6 +2,8 @@
 # Disposable control experiment for the pinned upstream release, not a Dopame build.
 set -euo pipefail
 
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+engine=${ETHERPAD_PROBE_ENGINE:-node}
 version=3.3.22
 file="etherpad_${version}-1_amd64.deb"
 sha=6cd390d346e8ca255f700f2ec99657b148002eff287262c6a553762d175718fd
@@ -26,8 +28,17 @@ cat > "$scratch/settings.json" <<CONFIG
 CONFIG
 cd "$app"
 export ETHERPAD_DIR="$app" ETHERPAD_PRODUCTION=true NODE_ENV=production
-node --require "$app/src/node_modules/tsx/dist/cjs/index.cjs" src/node/server.ts \
-  --settings "$scratch/settings.json" > "$scratch/upstream.log" 2>&1 &
+case "$engine" in
+  node) launch=(node --require "$app/src/node_modules/tsx/dist/cjs/index.cjs" src/node/server.ts) ;;
+  bun)
+    ETHERPAD_ESBUILD_MODULE=$(find "$app/node_modules" -path '*/esbuild/lib/main.js' -print -quit)
+    export ETHERPAD_ESBUILD_MODULE
+    if [[ ! -f $ETHERPAD_ESBUILD_MODULE ]]; then echo "Missing release esbuild module" >&2; exit 1; fi
+    launch=(bun "$repo/scripts/bun-upstream.ts")
+    ;;
+  *) echo "Unknown probe engine $engine" >&2; exit 1 ;;
+esac
+"${launch[@]}" --settings "$scratch/settings.json" > "$scratch/upstream.log" 2>&1 &
 worker=$!
 trap 'kill "$worker" 2>/dev/null || true; wait "$worker" 2>/dev/null || true' EXIT
 
@@ -44,7 +55,7 @@ PY
     curl -fsS --max-time 8 "$origin/p/migration-smoke" > "$scratch/pad.html"
     grep -q 'Etherpad' "$scratch/pad.html"
     if [[ ${2-} ]]; then "$2" "$origin"; fi
-    printf 'Upstream HTTP control OK: %s, test pad rendered (%s bytes)\n' "$version" "$(wc -c < "$scratch/pad.html")"
+    printf 'Upstream HTTP control OK (%s): %s, test pad rendered (%s bytes)\n' "$engine" "$version" "$(wc -c < "$scratch/pad.html")"
     exit 0
   fi
   if ! kill -0 "$worker" 2>/dev/null; then break; fi

@@ -52,3 +52,25 @@ and actual pad HTML. It leaves diagnostics in the printed temp directory.
 - This workspace denies creating the private Unix socket used by headless
   acdev, even with a short writable runtime path. Build/check results do not
   establish that the app launches on Dopame.
+
+## Bun compatibility checkpoint
+
+The narrow CommonJS bridge in `src/backend/etherpad-bun-bridge.ts` handles
+upstream's mixed module files while preserving their circular dependency
+semantics. It does not replace Etherpad's storage, socket protocol or editor.
+The stock Chromium editor works unchanged against this Bun worker; the Dopame
+app still needs a compatible editing surface and real packaging.
+
+To reproduce the browser-control check, provide Playwright Core and a Chromium
+binary, then run:
+
+```bash
+ETHERPAD_PROBE_ENGINE=bun PLAYWRIGHT_MODULE=/path/to/playwright-core \
+  CHROMIUM_BIN=/path/to/chromium \
+  ./scripts/probe-upstream.sh /path/to/etherpad_3.3.22-1_amd64.deb \
+  "$PWD/scripts/probe-upstream-browser.cjs"
+```
+
+This checks isolated two-window editing and remote formatting, HTML and plain
+text export responses, chat delivery, pad reopen and the history route. It
+does **not** check actual history playback or the Dopame runtime.
