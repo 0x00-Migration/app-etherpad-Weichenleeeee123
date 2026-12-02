@@ -1,0 +1,68 @@
+--- a/src/templates/pad.html
++++ b/src/templates/pad.html
+@@ -19,7 +19,7 @@
+   var darkColor = settings.enableDarkMode ? skinColors.darkToolbarColor(settings.skinName) : null;
+ %>
+ <!doctype html>
+-<html lang="<%=renderLang%>" dir="<%=renderDir%>" translate="no" class="pad <%=pluginUtils.clientPluginNames().join(' '); %> <%=settings.skinVariants%>">
++<html<% if (process.env.ACDE_APP_SOCKETS) { %> data-dopame-native-export<% } %> lang="<%=renderLang%>" dir="<%=renderDir%>" translate="no" class="pad <%=pluginUtils.clientPluginNames().join(' '); %> <%=settings.skinVariants%>">
+ <head>
+   <% e.begin_block("htmlHead"); %>
+   <% e.end_block(); %>
+--- a/src/static/js/pad_impexp.ts
++++ b/src/static/js/pad_impexp.ts
+@@ -109,6 +109,41 @@
+ 
+   // /// export
+ 
++  const bindDopameExport = (selector, extension) => {
++    document.querySelector(selector)?.addEventListener('click', async (event) => {
++      event.preventDefault();
++      let picked = false;
++      try {
++        const url = new URL(event.currentTarget.href);
++        if (url.origin !== location.origin) throw new Error('Unexpected export origin');
++        const segment = url.pathname.split('/').at(-3) || '';
++        let name = segment;
++        try { name = decodeURIComponent(segment); } catch {}
++        name = Array.from(name.replace(/[^\p{L}\p{N} _.-]/gu, '_')
++            .replace(/^[ .]+|[ .]+$/g, '')).slice(0, 60).join('');
++
++        // Open the picker while the click still has user activation.
++        const handle = await window.showSaveFilePicker({suggestedName: `${name || 'pad'}.${extension}`});
++        picked = true;
++        const response = await fetch(url.href);
++        if (!response.ok) throw new Error(`Export request returned ${response.status}`);
++        const bytes = await response.arrayBuffer();
++        const writer = await handle.createWritable();
++        try {
++          await writer.write(bytes);
++          await writer.close();
++        } catch (err) {
++          try { await writer.abort(); } catch {}
++          throw err;
++        }
++      } catch (err) {
++        if (!picked && err?.name === 'AbortError') return;
++        console.error('Etherpad export failed:', err);
++        window.alert('Could not save the pad export. Please try again.');
++      }
++    });
++  };
++
+   function cantExport() {
+     let type = $(this);
+     if (type.hasClass('exporthrefpdf')) {
+@@ -144,6 +179,12 @@
+       $('#exportetherpada').attr('href', `${padRootPath}/export/etherpad`);
+       $('#exportplaina').attr('href', `${padRootPath}/export/txt`);
+ 
++      if (document.documentElement.hasAttribute('data-dopame-native-export') &&
++          typeof window.showSaveFilePicker === 'function') {
++        bindDopameExport('#exporthtmla', 'html');
++        bindDopameExport('#exportplaina', 'txt');
++      }
++
+       // DOCX and PDF are always available — soffice when configured,
+       // native pure-JS converters otherwise (issue #7538). ODT still
+       // requires soffice. The 'withoutPDF' branch (Windows soffice
