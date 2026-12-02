@@ -82,6 +82,34 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     await sendChat(a, b, 'First window hello');
     await sendChat(b, a, 'Second window hello');
 
+    const chatInput = a.locator('#chatinput');
+    await chatInput.fill('Unsent chat draft');
+    await chatInput.press('End');
+    await chatInput.press('Shift+Enter');
+    assert.equal(await chatInput.inputValue(), 'Unsent chat draft\n');
+    assert.equal(await b.locator('#chatbox').getByText('Unsent chat draft').count(), 0);
+
+    const keydown = (key, isComposing = false) => chatInput.evaluate((node, data) => {
+      // Acde 0.1.3 can send keydown/keyup with no keypress.
+      const evt = new KeyboardEvent('keydown', {
+        key: data.key, code: 'Enter', isComposing: data.isComposing,
+        bubbles: true, cancelable: true,
+      });
+      Object.defineProperties(evt, {which: {value: 13}, keyCode: {value: 13}});
+      node.dispatchEvent(evt);
+      return evt.defaultPrevented;
+    }, {key, isComposing});
+    assert.equal(await keydown('Enter', true), false, 'IME Enter must be left alone');
+    assert.equal(await b.locator('#chatbox').getByText('Unsent chat draft').count(), 0);
+    for (const [key, message] of [
+      ['Enter', 'Modern keydown chat'],
+      ['Unidentified', 'Numeric fallback chat'],
+    ]) {
+      await chatInput.fill(message);
+      assert.equal(await keydown(key), true, `${key} keydown must send without a keypress`);
+      await b.locator('#chatbox').getByText(message).waitFor(wait);
+    }
+
     await Promise.all([
       a.waitForURL('**/timeslider', wait),
       toolbar(a, 'timeslider').click(),

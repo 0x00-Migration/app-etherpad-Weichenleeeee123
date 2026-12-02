@@ -1,0 +1,18 @@
+--- a/src/static/js/chat.ts
++++ b/src/static/js/chat.ts
+@@ -261,9 +261,12 @@
+         }
+       });
+ 
+-      $('#chatinput').on('keypress', (evt) => {
+-        // if the user typed enter, fire the send
+-        if (evt.key === 'Enter' && !evt.shiftKey) {
++      // Dopame can emit keydown without a subsequent keypress.
++      $('#chatinput').on('keydown', (evt) => {
++        const key = evt.key || evt.originalEvent?.key;
++        const enter = key && key !== 'Unidentified'
++          ? key === 'Enter' : (evt.which || evt.keyCode) === 13;
++        if (enter && !evt.shiftKey && !evt.originalEvent?.isComposing) {
+           evt.preventDefault();
+           this.send();
+         }
