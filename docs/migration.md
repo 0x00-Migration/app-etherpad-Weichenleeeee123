@@ -165,6 +165,33 @@ on loopback. It confirms one document navigation, not actual acdev
 startup. On WSL, extracting the package onto the Linux filesystem instead
 of a mounted Windows directory can also reduce first-run copy time.
 
+## Home action readiness
+
+The original home document exposed both actions before its browser
+bootstrap bound the click and submit handlers. Clicking the named Submit
+in that interval could navigate back to the home form, not a pad. Patch
+0009 renders the named Submit and random Generate buttons disabled, then
+enables each after registering its existing handler.
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
+  ./scripts/probe-packaged.sh "$PWD/scripts/probe-home-readiness-browser.cjs"
+```
+
+This control delays the actual home bundle, asserts that both controls are
+disabled, releases it and makes actual clicks open named and random pads.
+The older runtime `840f6ab` fails that disabled-state assertion. A minimized
+headless Chromium fixture failed to populate even a plain text input on
+a standalone HTML page. If using that fixture for the home and cold
+controls, set `ETHERPAD_CDP_SEED_HOME=1`: this explicitly seeds the name
+field and labels the output. It tests navigation and handler readiness, not
+typing in that field. The cold controls still verify the initial loading
+response/timing and the one-navigation branch, then edit the actual pad.
+
+Binary runtime `840f6ab` remains the independently verified WSL standalone
+baseline. The package containing patch 0009 has not been tested in the
+native shell.
+
 ## Native keyboard formatting checkpoint
 
 A genuine WSL2 acdev 0.1.3 standalone window passed cold-open, typing and
@@ -272,10 +299,10 @@ exercises both ordinary chat directions, a keydown-only fixture and the
 legacy numeric fallback, and confirms Shift+Enter and composition don't
 send a draft.
 
-In genuine standalone acdev 0.1.3 on the matching final package, Shift+Enter
+In genuine standalone acdev 0.1.3 on runtime commit `840f6ab`, Shift+Enter
 inserted a newline without sending. A subsequent real Enter sent the
 multiline message, the server echoed it to the window, and the input
-cleared. On this same final package a new worker reopened saved formatted
+cleared. On that same native-tested package a new worker reopened saved formatted
 text; the native editor displayed real bullets and the timeslider stepped
 back and played forward. Genuine chat across two managed Dopame app
 windows still needs the desktop acceptance run.

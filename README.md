@@ -73,6 +73,8 @@ app runtime.
 - Patch 0008: chat sends on Enter keydown, including in renderers without
   keypress. Shift+Enter still inserts a newline and Enter during input
   composition does not send.
+- Patch 0009: the two home-page actions stay disabled until the existing
+  named-pad and random-pad handlers have been installed.
 
 The numbered patches are in [patches/](patches/). The app uses Etherpad's
 own changesets, operational transform, chat, history, and export routines.
@@ -130,13 +132,18 @@ below distinguishes actual runtime testing from browser controls.
 ## Verification status
 
 Genuine acdev 0.1.3 standalone tests on Linux x86_64 under WSL2 verified
-cold launch, typing, formatting, native export and local chat. On the
-matching final package payload, the existing HTML/TXT controls saved real
-files whose bytes matched the upstream responses, including semantic HTML
-bold, and cancel left the editor unchanged. Shift+Enter kept the chat draft
-multiline, and Enter sent it and received the server echo. The same final
-package displayed real list formatting, stepped back and played revision
-history forward, and reopened saved bold text after restarting the worker.
+cold launch, typing, formatting, native export and local chat on exact
+runtime commit `840f6ab`. The HTML/TXT controls saved files whose bytes
+matched their upstream responses, including semantic HTML bold. Cancel
+left the editor unchanged. Shift+Enter kept the chat draft multiline and
+Enter sent it and received proof from the server. That same package
+displayed lists, stepped back and played history, and reopened saved bold
+text after restarting the worker.
+
+The subsequent home action readiness patch has passed a deliberately
+delayed Chromium bootstrap control, but has not been rerun in native
+acdev. Its cloud form-navigation fixture did not test typing in the
+home name field.
 
 Packaged Chromium passed two-page live editing and chat, formatting, real
 downloads, history Play and worker restart persistence. A standalone renderer

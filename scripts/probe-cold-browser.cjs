@@ -54,15 +54,23 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     const response = await page.goto(origin + '/?keep=sample#original-path',
       {waitUntil: 'domcontentloaded', timeout: 50000});
     assert.equal(response.status(), 200);
-    const loading = page.getByRole('heading', {name: 'Starting Etherpad'});
+    const loading = page.locator('h1').filter({hasText: /^Starting Etherpad$/});
     let startupMs;
     if (nativeControl) {
       assert.equal(await loading.count(), 0, 'do not deliver a reload-page in native mode');
     } else {
       assert.equal(response.headers()['cache-control'], 'no-store');
-      await loading.waitFor({timeout: 2000});
+      // Some headless builds give otherwise visible text a zero-height font
+      // box. Check DOM attachment and computed visibility, not text geometry.
+      await loading.waitFor({state: 'attached', timeout: 2000});
       startupMs = Date.now() - start;
       assert(startupMs < 5000, 'the loading page must beat the runtime navigation timeout');
+      const css = await loading.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return {display: style.display, visibility: style.visibility};
+      });
+      assert.notEqual(css.display, 'none');
+      assert.equal(css.visibility, 'visible');
     }
 
     await page.locator('#padname').waitFor({timeout: 90000});
@@ -78,8 +86,22 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
       assert.match(readyUrl.searchParams.get('__etherpad_start') || '', /^\d+$/);
     }
     assert.equal((await page.request.get(origin + '/__dopame_ready')).status(), 204);
-    await page.locator('#padname').fill('cold-start-control');
-    await page.locator('#go2Name button[type=submit]').click();
+    const padName = page.locator('#padname');
+    if (process.env.ETHERPAD_CDP_SEED_HOME === '1') {
+      // An explicit fixture for headless builds where home input is a no-op.
+      // This tests handler/navigation readiness, not typing in that field.
+      await padName.evaluate((input) => { input.value = 'cold-start-control'; });
+      console.log('HOME_NAME_FIXTURE_SEEDED: home input typing not tested.');
+    } else {
+      await padName.click();
+      await page.keyboard.type('cold-start-control');
+    }
+    assert.equal(await padName.inputValue(), 'cold-start-control',
+        'the browser must enter the actual name before clicking Submit');
+    await Promise.all([
+      page.waitForURL(origin + '/p/cold-start-control'),
+      page.locator('#go2Name button[type=submit]').click(),
+    ]);
     const editor = page.locator('#innerdocbody[contenteditable=true]');
     await editor.waitFor({timeout: 15000});
     await editor.click();
