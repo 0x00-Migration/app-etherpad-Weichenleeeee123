@@ -35,12 +35,16 @@ Install or launch the resulting package:
 acdev install .acde
 # Or open the assembled package in the local Dopame developer desktop:
 acdev dev .acde --desktop dopame
+# A single renderer window, for a supplemental local check:
+acdev dev .acde --app etherpad
 ```
 
-Use the regular Dopame desktop for the two-window test. A headless machine
-needs a supported graphics driver and private Unix sockets. Transfer the
-whole package as a tar archive rather than picking individual files. The
-app itself needs no outside server or network at runtime.
+Use the regular Dopame desktop session and its app manager for the two-window
+test. Standalone development mode opens one app window and does not prove
+desktop collaboration. A headless machine needs a supported graphics driver
+and private Unix sockets. Transfer the whole package as a tar archive rather
+than picking individual files. No outside server or network is needed at
+app runtime.
 
 ## Upstream
 
@@ -63,6 +67,12 @@ app itself needs no outside server or network at runtime.
 - Patch 0006 and the package scripts: prebuild browser and Bun bridge
   code, verify source and output digests, and disable on-device esbuild.
   Bun bundles the prepared runtime as one digest-checked backend asset.
+- Patch 0007: HTML and plain-text exports in the native shell use its save
+  picker and leave the current editor open. Ordinary browsers retain the
+  upstream download links.
+- Patch 0008: chat sends on Enter keydown, including in renderers without
+  keypress. Shift+Enter still inserts a newline and Enter during input
+  composition does not send.
 
 The numbered patches are in [patches/](patches/). The app uses Etherpad's
 own changesets, operational transform, chat, history, and export routines.
@@ -77,6 +87,9 @@ own changesets, operational transform, chat, history, and export routines.
   accounts. On first launch Bun extracts the verified runtime only under
   `$ACDE_APP_DATA`, and the live database stays outside the archive.
   Opening a pad offline is supported once bundled.
+- The native shell's same-origin broker can expose the immutable archive of
+  bundled application code. Live pad data and generated settings are never
+  placed in that archive or in the package asset tree.
 
 ## Checking the core features
 
@@ -94,8 +107,9 @@ Use disposable text and a new pad name, such as `hunter-check-01`.
    toolbar control. Step back until the later phrase disappears. Press
    **Play** and check that it reappears.
 4. **Export:** Return to the live pad. Open **Import/Export**, export as
-   HTML and Plain Text, and open both saved files. Both must contain the
-   final pad text; the HTML must also show the formatting.
+   HTML and Plain Text, and choose where to save each file. Open both files:
+   both must contain the final pad text, and the HTML must retain formatting.
+   The native save picker must leave the live pad open, including on cancel.
 5. **Chat:** Open the chat panel in both windows. Send a distinct message
    from each window; the messages must be visible in the other window.
 
@@ -115,10 +129,18 @@ below distinguishes actual runtime testing from browser controls.
 
 ## Verification status
 
-An earlier native WSL2 acdev 0.1.3 run with the same cold handover passed
-native cold launch, typing, and saved text. The latest package has passed
-Chromium controls for editing, formatting, two-page collaboration, chat,
-downloads, history, and persistence. These are not a native Dopame
-acceptance result. The latest package's full native checklist, including native shell
-broker handling of the backend asset URL, remains unverified. See [migration notes](docs/migration.md) for automated probes,
-including a two-window acdev driver test.
+Genuine acdev 0.1.3 standalone tests on Linux x86_64 under WSL2 verified
+cold launch, typing, formatting, native export and local chat. On the
+matching final package payload, the existing HTML/TXT controls saved real
+files whose bytes matched the upstream responses, including semantic HTML
+bold, and cancel left the editor unchanged. Shift+Enter kept the chat draft
+multiline, and Enter sent it and received the server echo. The same final
+package displayed real list formatting, stepped back and played revision
+history forward, and reopened saved bold text after restarting the worker.
+
+Packaged Chromium passed two-page live editing and chat, formatting, real
+downloads, history Play and worker restart persistence. A standalone renderer
+is not a managed Dopame desktop. Two-window editing and chat remain
+unverified in the genuine desktop session. See the
+[migration notes](docs/migration.md) for standalone and desktop driver
+commands, native broker observations, and the browser controls.

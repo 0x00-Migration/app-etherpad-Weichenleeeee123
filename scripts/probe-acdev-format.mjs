@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
-// Native acdev two-window/formatting probe for an already-built Linux package.
+// Native acdev formatting probe for an already-built Linux package.
+// Desktop is the acceptance mode; standalone is a one-window control.
 // Uses only the official driver; do not run against someone else's session.
 import assert from 'node:assert/strict';
-import {readdir, readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {readdir, readFile, stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
@@ -15,12 +18,25 @@ const driver = resolve(process.env.ACDEV_DRIVER ||
 const {Acde} = await import(pathToFileURL(driver).href);
 const archives = (await readdir(resolve(pkg, 'backend')))
     .filter((name) => /^[A-Za-z0-9._-]+\.payload$/.test(name));
-assert(archives.length <= 1, 'the package must not contain multiple vendor archives');
+assert.equal(archives.length, 1, 'the package must contain exactly one immutable vendor archive');
+const [archiveName] = archives;
+const archivePath = resolve(pkg, 'backend', archiveName);
+const archiveSize = (await stat(archivePath)).size;
+assert(archiveSize > 0, 'the vendor archive must not be empty');
+const archiveHash = createHash('sha256');
+for await (const chunk of createReadStream(archivePath)) archiveHash.update(chunk);
+const archiveDigest = archiveHash.digest('hex');
+const mode = process.env.ETHERPAD_ACDEV_MODE || 'desktop';
+assert(['desktop', 'standalone'].includes(mode), 'choose desktop or standalone');
+const standalone = mode === 'standalone';
 const attached = process.env.ETHERPAD_ACDEV_SESSION;
 if (attached) assert.match(attached, /^[1-9]\d*$/, 'Etherpad session must be the acdev driver PID');
 const acde = attached
   ? await Acde.attach({session: Number(attached)})
-  : await Acde.launch({dirs: [pkg], desktop: 'dopame', headless: true, startTimeout: 60000});
+  : await Acde.launch({
+    dirs: [pkg], headless: true, startTimeout: 60000,
+    ...(standalone ? {app: 'etherpad'} : {desktop: 'dopame'}),
+  });
 const editor = '#innerdocbody[contenteditable=true]';
 const text = 'Native format probe alpha';
 const secondText = 'Second native window edit';
@@ -53,6 +69,9 @@ async function openPad(window) {
   await window.locator(editor).waitFor({timeout: 25000});
   assert.equal(await window.evaluate(
       'document.querySelectorAll("iframe[name=ace_outer], iframe[name=ace_inner]").length'), 0);
+  assert.equal(await window.evaluate(
+      'document.documentElement.hasAttribute("data-dopame-native-export")'), true,
+      'the native worker must mark the pad for picker-based HTML/TXT exports');
 }
 const editorContains = (window, value) => window.evaluate(js(
     (word) => document.querySelector('#innerdocbody').textContent.includes(word), value));
@@ -63,33 +82,59 @@ const boldContains = (window) => window.evaluate(js(
 let first;
 const windows = [];
 try {
-  first = await newWindow();
-  windows.push(first);
+  first = standalone ? acde.window({app: 'etherpad'}) : await newWindow();
+  if (!standalone) windows.push(first);
   await openPad(first);
-  if (archives.length) {
-    const statuses = await first.evaluate(js(async (name) => {
-      const urls = ['/backend/' + name, '/app/etherpad/backend/' + name, '/' + name];
-      return await Promise.all(urls.map(async (url) => {
-        const response = await fetch(url, {headers: {Range: 'bytes=0-0'}});
-        void response.body?.cancel().catch(() => {});
-        return response.status;
-      }));
-    }, archives[0]));
-    assert(statuses.every((status) => status === 404 || status === 403),
-        'native shell broker served a backend archive path: ' + statuses.join(', '));
+
+  const prefixes = ['/', '/backend/', '/app/etherpad/backend/'];
+  const head = (paths) => first.evaluate(js(async (paths) => {
+    return await Promise.all(paths.map(async (path) => {
+      const response = await fetch(path, {method: 'HEAD'});
+      return {
+        path, status: response.status,
+        size: response.headers.get('content-length'),
+        type: response.headers.get('content-type'),
+      };
+    }));
+  }, paths));
+  const privatePaths = prefixes.flatMap((prefix) =>
+    ['settings.generated.json', 'pads.rusty.db'].map((name) => prefix + name));
+  const privateHeads = await head(privatePaths);
+  for (const {path, status} of privateHeads) {
+    assert([403, 404].includes(status), `native broker exposed writable app data at ${path}: ${status}`);
   }
+
+  // Pinned acdev may map its immutable shipped asset into the app's own
+  // origin. Check metadata only; do not fetch the archive into the renderer.
+  const archiveHeads = await head(prefixes.map((prefix) => prefix + archiveName));
+  for (const {path, status, size, type} of archiveHeads) {
+    if ([403, 404].includes(status)) continue;
+    assert.equal(status, 200, `unexpected immutable vendor response at ${path}`);
+    assert.equal(Number(size), archiveSize, `wrong immutable vendor length at ${path}`);
+    assert.equal(type?.split(';', 1)[0].trim(), 'application/octet-stream',
+        `unexpected immutable vendor MIME type at ${path}`);
+  }
+  console.log('NATIVE_BROKER_METADATA_PASS:', JSON.stringify({
+    private: privateHeads.map(({status}) => status),
+    immutable: archiveHeads.map(({status}) => status),
+    archiveSize, archiveDigest,
+  }));
+
   await first.locator(editor).click();
   await first.keyboard.press('Control+a');
   await first.keyboard.type(text);
   await waitFor('first native window text', () => editorContains(first, text));
-  const second = await newWindow();
-  windows.push(second);
-  await openPad(second);
-  await waitFor('same pad in second native window', () => editorContains(second, text));
-  const author = await first.evaluate('window.clientVars.userId');
-  assert(author, 'first window has an Etherpad author');
-  assert.equal(await second.evaluate('window.clientVars.userId'), author,
-      'both native windows should share one author cookie');
+  let second;
+  if (!standalone) {
+    second = await newWindow();
+    windows.push(second);
+    await openPad(second);
+    await waitFor('same pad in second native window', () => editorContains(second, text));
+    const author = await first.evaluate('window.clientVars.userId');
+    assert(author, 'first window has an Etherpad author');
+    assert.equal(await second.evaluate('window.clientVars.userId'), author,
+        'both native windows should share one author cookie');
+  }
 
   await first.locator(editor).click();
   await first.keyboard.press('Control+a');
@@ -109,17 +154,21 @@ try {
   })()`);
   assert.deepEqual(selection, {text, inEditor: true});
   await first.keyboard.press('Control+b');
-  await waitFor('bold markup in both real app windows', async () =>
-    (await boldContains(first)) && (await boldContains(second)));
+  await waitFor(second ? 'bold markup in both real app windows' : 'native bold markup', async () =>
+    (await boldContains(first)) && (!second || await boldContains(second)));
   const html = await first.evaluate(
       'fetch(location.pathname + "/export/html").then(r => { if (!r.ok) throw Error(String(r.status)); return r.text(); })');
   assert.match(html, /<strong>Native format probe alpha<\/strong>/i);
-  await second.locator(editor).click();
-  await second.keyboard.press('End');
-  await second.keyboard.press('Enter');
-  await second.keyboard.type(secondText);
-  await waitFor('second native edit in first window', () => editorContains(first, secondText));
-  console.log('NATIVE_FORMAT_TWO_WINDOW_PASS: one author, real Ctrl+B DOM/export state, mirrored formatting and return edit.');
+  if (second) {
+    await second.locator(editor).click();
+    await second.keyboard.press('End');
+    await second.keyboard.press('Enter');
+    await second.keyboard.type(secondText);
+    await waitFor('second native edit in first window', () => editorContains(first, secondText));
+    console.log('NATIVE_FORMAT_TWO_WINDOW_PASS: one author, real Ctrl+B DOM/export state, mirrored formatting and return edit.');
+  } else {
+    console.log('NATIVE_FORMAT_STANDALONE_PASS: native Ctrl+B DOM/export state; no second window checked.');
+  }
 } catch (error) {
   if (first) {
     try {

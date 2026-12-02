@@ -167,11 +167,10 @@ of a mounted Windows directory can also reduce first-run copy time.
 
 ## Native keyboard formatting checkpoint
 
-WSL2 with real acdev 0.1.3 passed cold-open, keyboard typing and saved text
-with the native handover checkpoint. Its Ctrl+A correctly selected the pad
-text; Ctrl+B did not produce formatter markup. Native two-window formatting
-has not yet passed. The ordinary toolbar path continues to work in the
-packaged Chromium control.
+A genuine WSL2 acdev 0.1.3 standalone window passed cold-open, typing and
+persistence. Before the event-key patch Ctrl+A selected the intended text
+but Ctrl+B did not produce formatter markup. The updated key handling
+passed native standalone Ctrl+B. This is not a desktop two-window result.
 
 Upstream ACE renders bold as `<b>` and HTML export uses `<strong>`.
 In the WSL2 test, the native renderer reported an empty user agent and
@@ -182,7 +181,7 @@ regardless of user agent, while retaining the numeric path for legacy
 events that have no recognized key.
 
 ```sh
-PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \\
+PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \
   ./scripts/probe-packaged.sh "$PWD/scripts/probe-acde-format-browser.cjs"
 ```
 
@@ -191,24 +190,68 @@ user agent, Chromium's ordinary user agent and the documented Acde user
 agent. It checks both shared-author editor DOMs and the server's actual
 HTML export. It does not substitute for a native input test.
 
-On the next authorized Linux acdev environment, use the official driver
-with the built package and the Dopame desktop to test two native windows:
+On an authorized Linux acdev environment use the official driver and a
+completed package, including patch 0007. The default requests a managed
+Dopame desktop and two app windows:
 
 ```sh
-ACDEV_DRIVER="$HOME/.acdev/current/lib/acdev/dist/driver/index.js" \\
+export ACDEV_DRIVER="$HOME/.acdev/current/lib/acdev/dist/driver/index.js"
+bun ./scripts/probe-acdev-format.mjs /path/to/.acde
+```
+
+For a single-window control, run:
+
+```sh
+ETHERPAD_ACDEV_MODE=standalone \
   bun ./scripts/probe-acdev-format.mjs /path/to/.acde
 ```
 
-The probe requires distinct app windows and checks real Ctrl+B in both
-DOMs, formatted HTML export, and a reverse edit. It reports native event
-fields on a failure. Set `ETHERPAD_ACDEV_SESSION` to the PID of an existing
-dedicated test session only if you prefer to attach rather than launch a
-disposable headless desktop. The probe has not yet been exercised with the
-actual native runtime. Do not count the Chromium event control as that run.
+Standalone mode skips opening a second window; it has no app manager.
+On WSL2 an explicit desktop may fail without the manager transport
+(`ACDE_MANAGER_FD`). Use a real Dopame desktop session for the final
+two-window acceptance run. For an existing dedicated test session,
+`ETHERPAD_ACDEV_SESSION` selects the driver PID; do not point it at an
+unrelated session. The probe checks the native export marker, broker HEAD
+metadata and native Ctrl+B DOM/HTML. In desktop mode it also checks two
+actual app windows, mirrored bold and a reverse edit. Run the README core
+checklist separately for file saves, history Play, lists and chat.
 
-The prior formatting checkpoint ran esbuild on-device. WSL2 proved the
-compiler could start in that environment; it did not establish the contest
-runtime's constraints. See the build-time compiler checkpoint below.
+## Native HTML and plain-text exports
+
+A standalone acdev test of the original attachment navigation lost the
+editor. Patch 0007 uses a constant template marker only when the worker
+has `ACDE_APP_SOCKETS`. When that marker and `showSaveFilePicker` are
+present, only the existing HTML/TXT links invoke the picker directly from
+their click, then fetch and write the same-origin upstream response bytes.
+No new filesystem capability is requested. Cancelling the picker is quiet;
+a save failure is visible. Chromium without the marker retains the
+original attachment links.
+
+On genuine WSL2 acdev 0.1.3, the packaged editor's actual HTML and TXT
+controls saved both files and their bytes matched upstream, including
+`<strong>` markup in HTML. The editor stayed open unchanged after save and
+after cancellation. The cloud fixture tests the marker, picker activation,
+names, bytes, cancellation and write errors using Chromium and a mock
+picker, not as extra native-file evidence.
+
+## Chat keyboard handling
+
+A native standalone renderer produced Enter keydown/keyup in the focused
+chat input but no keypress. Stock chat listened only for keypress. Patch
+0008 sends on Enter keydown and uses the numeric code only when the key
+name is absent or unidentified. Shift+Enter remains multiline and
+composition Enter is not treated as a send. The packaged Chromium control
+exercises both ordinary chat directions, a keydown-only fixture and the
+legacy numeric fallback, and confirms Shift+Enter and composition don't
+send a draft.
+
+In genuine standalone acdev 0.1.3 on the matching final package, Shift+Enter
+inserted a newline without sending. A subsequent real Enter sent the
+multiline message, the server echoed it to the window, and the input
+cleared. On this same final package a new worker reopened saved formatted
+text; the native editor displayed real bullets and the timeslider stepped
+back and played forward. Genuine chat across two managed Dopame app
+windows still needs the desktop acceptance run.
 
 ## Readiness on an upstream startup failure
 
@@ -222,6 +265,10 @@ separately.
 
 
 ## Build-time compiler checkpoint
+
+The prior formatting checkpoint ran esbuild on-device. WSL2 proved the
+compiler could start in that environment; it did not establish the contest
+runtime's constraints. See the build-time compiler checkpoint below.
 
 Production packaging applies the pinned patches first, then precompiles the
 mixed CommonJS/TypeScript sources selected by the port's Bun bridge. It
@@ -277,12 +324,17 @@ workers on one private RustyDB file are not a supported configuration.
 
 `./scripts/probe-private-runtime.sh` kills a disposable worker during
 fresh extraction, restarts against the same private data, checks that an
-older cache is untouched, and verifies that a warm restart reuses the
-published cache. It also requests the hashed archive across plausible
-paths on the actual Etherpad HTTP server and requires 404 or 403. This
-does not establish the native shell's separate broker policy; the native
-driver probe checks those paths on the next authorized runtime. The
-archive contains only published code and compiled assets, never pad data.
+older cache is untouched, and verifies that a warm restart reuses
+the published cache. It also requests the hashed archive across plausible
+paths on the Etherpad HTTP server and requires 404 or 403. The native shell's
+same-origin broker is separate. Native acdev 0.1.3 returned 404 for all six
+HEAD combinations of `settings.generated.json` and `pads.rusty.db` under
+`/`, `/backend/`, and `/app/etherpad/backend/`. The compiled immutable
+payload returned 200 with its exact packaged size and
+`application/octet-stream` under the two backend prefixes, and 404 at the
+root. The native probe checks that distinction using HEAD, never fetching
+the full archive. The archive contains shipped code and compiled assets,
+not generated settings or live pad data.
 
 `./scripts/probe-boot-failure.sh archive-corrupt` tests the outer archive
 digest. The existing negative probes deliberately re-sign their
