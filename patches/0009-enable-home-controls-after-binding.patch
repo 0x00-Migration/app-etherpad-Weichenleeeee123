@@ -1,0 +1,32 @@
+--- a/src/templates/index.html
++++ b/src/templates/index.html
+@@ -251,12 +251,12 @@
+                     <% if (settings.editOnly) { %>
+                         <button data-l10n-id="index.openPad"></button>
+                     <% } else {%>
+-                        <button id="button" data-l10n-id="index.generateNewPad"></button>
++                        <button id="button" disabled data-l10n-id="index.generateNewPad"></button>
+                     <% } %>
+                     <form action="#" id="go2Name">
+                       <label id="label" for="padname" data-l10n-id="index.labelPad"></label>
+                       <input type="text" id="padname"  maxlength="50" autofocus placeholder="Enter pad name...">
+-                        <button type="submit" data-l10n-id="index.createOpenPad"></button>
++                        <button type="submit" data-l10n-id="index.createOpenPad" disabled></button>
+                     </form>
+                 <% } %>
+             </div>
+--- a/src/static/js/index.ts
++++ b/src/static/js/index.ts
+@@ -50,10 +50,11 @@
+     }
+     return false;
+   });
++  $('#go2Name button[type=submit]').prop('disabled', false);
+ 
+   $('#button').on('click', () => {
+     window.location.href = `p/${randomPadName()}`;
+-  });
++  }).prop('disabled', false);
+ 
+   // start the custom js
+   // @ts-ignore
