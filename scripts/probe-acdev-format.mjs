@@ -1,15 +1,15 @@
 #!/usr/bin/env bun
-// Native acdev formatting probe for an already-built Linux package.
+// Native acdev formatting and managed collaboration probe for a built Linux package.
 // Desktop is the acceptance mode; standalone is a one-window control.
 // Uses only the official driver; do not run against someone else's session.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {readdir, readFile, stat} from 'node:fs/promises';
+import {readdir, readFile, realpath, stat} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const pkg = resolve(process.argv[2] || '.acde');
+const pkg = await realpath(resolve(process.argv[2] || '.acde'));
 const manifest = JSON.parse(await readFile(resolve(pkg, 'package.json'), 'utf8'));
 assert(manifest.acde?.apps?.some((app) => app.id === 'etherpad' && app.multiple),
     'pass an already-built Etherpad package with multiple app windows enabled');
@@ -39,7 +39,6 @@ const acde = attached
   });
 const editor = '#innerdocbody[contenteditable=true]';
 const text = 'Native format probe alpha';
-const secondText = 'Second native window edit';
 const id = 'native-format-' + Date.now();
 const js = (fn, arg) => `(${fn})(${JSON.stringify(arg)})`;
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -78,10 +77,40 @@ const editorContains = (window, value) => window.evaluate(js(
 const boldContains = (window) => window.evaluate(js(
     (word) => Array.from(document.querySelectorAll('#innerdocbody b, #innerdocbody strong'))
         .some((node) => node.textContent.includes(word)), text));
+const chatContains = (window, value) => window.evaluate(js(
+    (word) => document.querySelector('#chatbox').textContent.includes(word), value));
+
+async function editBetween(from, to, word) {
+  assert.equal(await editorContains(to, word), false, 'remote pad already has the test edit');
+  await from.locator(editor).click();
+  await from.keyboard.press('End');
+  await from.keyboard.press('Enter');
+  await from.keyboard.type(word);
+  await waitFor(`post-open remote edit: ${word}`, () => editorContains(to, word));
+}
+
+async function chatBetween(from, to, message) {
+  const input = from.locator('#chatinput');
+  await input.click();
+  await input.fill(message);
+  assert.equal(await from.evaluate(js((message) => {
+    const field = document.querySelector('#chatinput');
+    return document.activeElement === field && field.value === message;
+  }, message)), true, 'the real native chat input must be focused with the draft');
+  assert.equal(await chatContains(to, message), false, 'remote chat already has the test message');
+  await from.keyboard.press('Enter');
+  await waitFor(`remote chat: ${message}`, () => chatContains(to, message));
+}
 
 let first;
 const windows = [];
 try {
+  if (attached) {
+    const observed = await Promise.all(acde.session.dirs.map((dir) =>
+      realpath(dir).catch(() => null)));
+    assert(observed.includes(pkg),
+        'attach only to a dedicated session launched from this exact package directory');
+  }
   first = standalone ? acde.window({app: 'etherpad'}) : await newWindow();
   if (!standalone) windows.push(first);
   await openPad(first);
@@ -134,6 +163,16 @@ try {
     assert(author, 'first window has an Etherpad author');
     assert.equal(await second.evaluate('window.clientVars.userId'), author,
         'both native windows should share one author cookie');
+    const firstPath = await first.evaluate('location.pathname');
+    assert(firstPath.endsWith('/' + id), 'first window must be on the new pad');
+    assert.equal(await second.evaluate('location.pathname'), firstPath,
+        'both native windows must be on the same pad path');
+    const [a, b] = await Promise.all([first.info(), second.info()]);
+    assert.notEqual(a.id, b.id, 'the app manager must expose two distinct native windows');
+    console.log('NATIVE_MANAGED_WINDOWS:', JSON.stringify({
+      desktop: acde.session.desktop, ids: [a.id, b.id], path: firstPath,
+      packageBinding: attached ? 'attached-directory-observed' : 'launched-exact-directory',
+    }));
   }
 
   await first.locator(editor).click();
@@ -156,18 +195,24 @@ try {
   await first.keyboard.press('Control+b');
   await waitFor(second ? 'bold markup in both real app windows' : 'native bold markup', async () =>
     (await boldContains(first)) && (!second || await boldContains(second)));
-  const html = await first.evaluate(
-      'fetch(location.pathname + "/export/html").then(r => { if (!r.ok) throw Error(String(r.status)); return r.text(); })');
-  assert.match(html, /<strong>Native format probe alpha<\/strong>/i);
+  await waitFor('committed HTML export with semantic bold', async () => {
+    const html = await first.evaluate(
+        'fetch(location.pathname + "/export/html").then(r => { if (!r.ok) throw Error(String(r.status)); return r.text(); })');
+    return /<strong>Native format probe alpha<\/strong>/i.test(html);
+  });
   if (second) {
-    await second.locator(editor).click();
-    await second.keyboard.press('End');
-    await second.keyboard.press('Enter');
-    await second.keyboard.type(secondText);
-    await waitFor('second native edit in first window', () => editorContains(first, secondText));
-    console.log('NATIVE_FORMAT_TWO_WINDOW_PASS: one author, real Ctrl+B DOM/export state, mirrored formatting and return edit.');
+    // Seeing the initial text during open could be a snapshot, not a live edit.
+    await editBetween(first, second, `First post-open edit ${id}`);
+    await editBetween(second, first, `Second post-open edit ${id}`);
+    for (const window of [first, second]) {
+      await window.locator('#chaticon').click();
+      await window.locator('#chatinput').waitFor({timeout: 5000});
+    }
+    await chatBetween(first, second, `First native chat ${id}`);
+    await chatBetween(second, first, `Second native chat ${id}`);
+    console.log('NATIVE_FORMAT_TWO_WINDOW_PASS: two managed windows, mirrored bold, committed HTML, post-open edits and chat in both directions.');
   } else {
-    console.log('NATIVE_FORMAT_STANDALONE_PASS: native Ctrl+B DOM/export state; no second window checked.');
+    console.log('NATIVE_FORMAT_STANDALONE_PASS: native Ctrl+B DOM and committed HTML; no second window checked.');
   }
 } catch (error) {
   if (first) {

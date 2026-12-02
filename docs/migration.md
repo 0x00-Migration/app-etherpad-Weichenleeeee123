@@ -190,31 +190,58 @@ user agent, Chromium's ordinary user agent and the documented Acde user
 agent. It checks both shared-author editor DOMs and the server's actual
 HTML export. It does not substitute for a native input test.
 
-On an authorized Linux acdev environment use the official driver and a
-completed package, including patch 0007. The default requests a managed
-Dopame desktop and two app windows:
+### Managed native collaboration probe
+
+Use the official driver, an authorized isolated Linux acdev environment and
+the built package. Verify the candidate archive hash before extracting it.
+The default requests a managed Dopame desktop and two app windows:
 
 ```sh
 export ACDEV_DRIVER="$HOME/.acdev/current/lib/acdev/dist/driver/index.js"
-bun ./scripts/probe-acdev-format.mjs /path/to/.acde
+bun ./scripts/probe-acdev-format.mjs /absolute/path/to/.acde
 ```
+
+Set the absolute driver path before changing HOME. Use a dedicated scratch
+HOME and XDG data/config/runtime settings, not the default user app data.
+The runtime directory must be short enough for the Unix listener. If the
+Dopame desktop is only installed in the ordinary XDG data directory, launch
+it explicitly from its known package path in the isolated test session.
 
 For a single-window control, run:
 
 ```sh
 ETHERPAD_ACDEV_MODE=standalone \
-  bun ./scripts/probe-acdev-format.mjs /path/to/.acde
+  bun ./scripts/probe-acdev-format.mjs /absolute/path/to/.acde
 ```
 
-Standalone mode skips opening a second window; it has no app manager.
-On WSL2 an explicit desktop may fail without the manager transport
-(`ACDE_MANAGER_FD`). Use a real Dopame desktop session for the final
-two-window acceptance run. For an existing dedicated test session,
-`ETHERPAD_ACDEV_SESSION` selects the driver PID; do not point it at an
-unrelated session. The probe checks the native export marker, broker HEAD
-metadata and native Ctrl+B DOM/HTML. In desktop mode it also checks two
-actual app windows, mirrored bold and a reverse edit. Run the README core
-checklist separately for file saves, history Play, lists and chat.
+Standalone mode does not have an app manager. On WSL2 an explicit desktop
+may fail without the manager transport (`ACDE_MANAGER_FD`); that is an
+unavailable test venue, not a managed pass. For an already running,
+dedicated test session, set `ETHERPAD_ACDEV_SESSION` to its acdev PID.
+The probe requires its recorded project directories to include the exact
+real path of the built package; this is a path observation, not a hash of
+running assets. Do not attach to a user's unrelated session.
+
+Both modes check the native export marker, broker HEAD metadata and
+native Ctrl+B, and wait for the semantic bold to reach the committed
+server HTML response. Desktop mode also records two distinct manager
+window IDs and their shared pad path, verifies mirrored bold, then types
+new text in each already-open window and checks the other window for it
+without reload. It opens both real chat panels, focuses each actual chat
+input, presses Enter, and verifies each unique sent message in the other
+window. A single window, a server's self-echo, or Chromium is not a pass
+for those managed checks.
+
+The automated probe fetches HTML only to confirm commit. It does not test
+bullets, actual saved files, history Play or durability after window
+closure. Those were independently checked in standalone and still need
+the complete README checklist in a genuine desktop session for full
+acceptance: use the native list toolbar, step to a visibly older revision
+and press Play, use the actual filename picker for HTML and TXT, and
+close both windows before reopening the pad after the worker stops.
+For a headless picker check pre-answer the next picker with the driver
+`chooseSaveFile`, then read both files from test-owned scratch; do not
+replace the export click handler or count a fetch as a saved file.
 
 ## Native HTML and plain-text exports
 
