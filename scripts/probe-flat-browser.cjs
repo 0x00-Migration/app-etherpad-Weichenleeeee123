@@ -13,13 +13,18 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
   try {
-    const context = await browser.newContext({acceptDownloads: true});
+    const context = await browser.newContext({
+      acceptDownloads: true,
+      viewport: {width: 1440, height: 900},
+    });
     const a = await context.newPage();
     const b = await context.newPage();
     const path = '/p/browser-control';
     const base = origin + path;
     const editor = (page) => page.locator('#innerdocbody[contenteditable=true]');
-    const toolbar = (page, id) => page.locator(`button[data-l10n-id="pad.toolbar.${id}.title"]`);
+    // The toolbar's labeled wrapper is the clickable target. An empty glyph
+    // button can have a zero-size bounding box in some headless Chromium builds.
+    const toolbar = (page, id) => page.locator(`a[data-l10n-id="pad.toolbar.${id}.title"]`);
     const wait = {timeout: 15000};
     await a.goto(base);
     await editor(a).waitFor(wait);
@@ -65,6 +70,7 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
       assert(artifact.includes(text));
       assert(artifact.includes(later));
     }
+    assert.match(html, /<strong>Migration checkpoint alpha<\/strong>/i);
     assert.match(html, /<ul[ >]/);
 
     for (const page of [a, b]) await page.locator('#chaticon').click();
@@ -83,18 +89,15 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright-core');
     const history = a.locator('#innerdocbody');
     await history.getByText(later, {exact: true}).waitFor(wait);
     assert.equal(await a.locator('#history-frame').count(), 0);
-    // Click the actual history step control to restore an older visual
-    // revision, then step forward until the later edit reappears.
+    // Step back to an older displayed revision, then play it forward with
+    // the actual Play control rather than stepping forward manually.
     for (let i = 0; i < 12 && await history.getByText(later).count(); i++) {
       await a.locator('#leftstep').click();
       try { await history.getByText(later).waitFor({state: 'hidden', timeout: 700}); } catch {}
     }
     assert.equal(await history.getByText(later).count(), 0, 'history must show the pre-edit text');
     await history.getByText(text, {exact: true}).waitFor(wait);
-    for (let i = 0; i < 12 && !await history.getByText(later).count(); i++) {
-      await a.locator('#rightstep').click();
-      try { await history.getByText(later).waitFor({timeout: 700}); } catch {}
-    }
+    await a.locator('button#playpause_button_icon').click();
     await history.getByText(later, {exact: true}).waitFor(wait);
 
     await a.close();
