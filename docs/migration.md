@@ -173,23 +173,23 @@ text; Ctrl+B did not produce formatter markup. Native two-window formatting
 has not yet passed. The ordinary toolbar path continues to work in the
 packaged Chromium control.
 
-Upstream ACE renders bold as `<b>` and the HTML export represents it with
-`<strong>`. The initial failure is reproducible ahead of native retesting:
-the official acdev user-agent identifies neither Chrome, Safari nor Firefox,
-so ACE took a legacy `keypress` branch and used only the numeric `which`
-field. A Chromium control with that UA, a genuine text selection, and a
-modern Ctrl+B `keydown` (with `which=0`) was not consumed by ACE. The patch
-uses modern `keydown` for B, I and U in acde only. Ordinary web browser
-handling stays unchanged.
+Upstream ACE renders bold as `<b>` and HTML export uses `<strong>`.
+In the WSL2 test, the native renderer reported an empty user agent and
+dispatched Ctrl+B as a modern `keydown` with `key="b"` and numeric code
+66, without a `keypress`. The prior Acde user-agent check did not match
+that runtime. The editor now uses recognized event keys on `keydown`
+regardless of user agent, while retaining the numeric path for legacy
+events that have no recognized key.
 
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright-core CHROMIUM_BIN=/path/to/chromium \\
   ./scripts/probe-packaged.sh "$PWD/scripts/probe-acde-format-browser.cjs"
 ```
 
-The fixed control verifies consumed events, the same shared author in two
-real Chromium pages, formatting in both editors, and the formatted text in
-the server's actual HTML export. It does not simulate native window input.
+The control verifies that Ctrl+B/I/U events are consumed with an empty
+user agent, Chromium's ordinary user agent and the documented Acde user
+agent. It checks both shared-author editor DOMs and the server's actual
+HTML export. It does not substitute for a native input test.
 
 On the next authorized Linux acdev environment, use the official driver
 with the built package and the Dopame desktop to test two native windows:

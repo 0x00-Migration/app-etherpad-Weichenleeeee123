@@ -4,16 +4,16 @@
      const isTypeForCmdKey = browser.safari || browser.chrome || browser.firefox
        ? type === 'keydown' : type === 'keypress';
 
-+    // Acde's UA does not carry Chrome, Safari, or Firefox tokens, so the
-+    // legacy fallback above expects keypress and numeric 'which'. Handle
-+    // these formatting shortcuts on the shell's modern keydown instead.
-+    const isAcde = /\bacde\/\d/i.test(navigator.userAgent);
++    // Use the event key rather than the UA: the native renderer can report
++    // an empty UA and emit only a modern keydown event. Keep the numeric
++    // fallback for legacy events without an identified key.
 +    const isFormatKey = (letter) => {
-+      if (!isAcde) return isTypeForCmdKey && String.fromCharCode(which).toLowerCase() === letter;
-+      if (type !== 'keydown' || evt.altKey || evt.originalEvent.isComposing) return false;
++      if (evt.altKey || evt.originalEvent.isComposing) return false;
 +      const key = evt.key || evt.originalEvent.key;
-+      return (key && key !== 'Unidentified' ? key : String.fromCharCode(which || keyCode))
-+          .toLowerCase() === letter;
++      if (key && key !== 'Unidentified') {
++        return type === 'keydown' && key.toLowerCase() === letter;
++      }
++      return isTypeForCmdKey && String.fromCharCode(which || keyCode).toLowerCase() === letter;
 +    };
 +
      let stopped = false;
